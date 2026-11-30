@@ -86,6 +86,7 @@ def get_parser():
                        required = 'CI_BUILDBOT_URL' not in os.environ, help = 'default: CI_BUILDBOT_URL')
     sweep.add_argument('--repo', default = argparse.SUPPRESS, help = 'only this repo profile (also accepted before the command)')
     sweep.add_argument('--all', action = 'store_true', help = 'remove every checkout; only for when Buildbot is stopped')
+    sweep.add_argument('--force', action = 'store_true', help = 'with --all: remove even when Buildbot says builds are running (they lose their checkout)')
     sweep.add_argument('--dry-run', action = 'store_true', help = 'only list what would be removed')
     sweep.set_defaults(func = vcs.cmd_sweep)
 

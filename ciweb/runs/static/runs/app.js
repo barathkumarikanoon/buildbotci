@@ -111,7 +111,9 @@
 // A form (or its submit button) with data-confirm opens the dialog before it is sent:
 //   data-confirm="what happens"  data-confirm-title="Title"  data-confirm-items="one|two|three"
 //   data-confirm-ok="Button text"  data-confirm-tone="danger|warn"
-// window.ciConfirm({title, text, items, ok, tone}, callback) opens the same dialog from script.
+// window.ciConfirm({title, text, items, ok, tone, cancel, alt: {text, run}}, callback) opens the same dialog from script:
+// `cancel` renames the button that closes it (default "Cancel"), and `alt` adds a third button between the two (hidden by default)
+// that closes the dialog and calls alt.run, for a choice such as "Save changes" next to "Discard changes" and "Keep editing".
 (function () {
   var dialog = document.getElementById('confirm-dialog');
   if (!dialog || typeof dialog.showModal !== 'function') { return; }
@@ -120,7 +122,9 @@
   var items = document.getElementById('confirm-items');
   var yes = document.getElementById('confirm-yes');
   var no = document.getElementById('confirm-no');
+  var alt = document.getElementById('confirm-alt');
   var pending = null;
+  var pendingAlt = null;
 
   function ask(options, done) {
     title.textContent = (options.tone === 'warn' ? '\u26A0 ' : '\u26A0 ') + (options.title || 'Are you sure?');
@@ -134,6 +138,10 @@
     });
     items.hidden = !(options.items || []).length;
     yes.textContent = options.ok || 'Confirm';
+    no.textContent = options.cancel || 'Cancel';
+    alt.hidden = !options.alt;
+    alt.textContent = options.alt ? options.alt.text : 'Save';
+    pendingAlt = options.alt ? options.alt.run : null;
     yes.className = 'btn ' + (options.tone === 'warn' ? 'warn' : 'danger');
     dialog.className = 'warn-dialog ' + (options.tone === 'warn' ? 'tone-warn' : 'tone-danger');
     pending = done;
@@ -143,8 +151,9 @@
   window.ciConfirm = ask;
 
   yes.addEventListener('click', function () { var done = pending; pending = null; dialog.close(); if (done) { done(); } });
-  no.addEventListener('click', function () { pending = null; dialog.close(); });
-  dialog.addEventListener('cancel', function () { pending = null; });
+  no.addEventListener('click', function () { pending = null; pendingAlt = null; dialog.close(); });
+  alt.addEventListener('click', function () { var run = pendingAlt; pending = null; pendingAlt = null; dialog.close(); if (run) { run(); } });
+  dialog.addEventListener('cancel', function () { pending = null; pendingAlt = null; });
 
   var passed = new WeakSet();
   document.addEventListener('submit', function (event) {

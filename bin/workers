@@ -24,6 +24,4 @@ case "$action" in
 esac
 set -a; . "${CI_ENV:-$HOME/bb-master.env}"; set +a
 cd "$here"
-. "$(dirname "${BASH_SOURCE[0]}")/_login"
-[ "$action" = status ] || ci_has --dry-run "$@" || ci_login workers "$action $*"
 exec "$venv/bin/python" manage.py ci_repos "$action-workers" "$@"

@@ -22,6 +22,14 @@ class RepoProfileForm(forms.ModelForm):
                   'max_runs', 'max_shards', 'max_parallel', 'step_timeout', 'step_max_time']
         widgets = {'env_text': forms.Textarea(attrs = {'rows': 4, 'spellcheck': 'false', 'placeholder': 'DATADIR=/data/indianlaw'}),
                    'key': forms.TextInput(attrs = {'autocomplete': 'off'})}
+        # Two switches decide whether a branch is tested by itself (this one for the repository, Every night for the branch), so
+        # they must not both be called "Test automatically". The words here are what the page shows.
+        labels = {'schedule': 'Run nightly tests for this repository', 'cron_hour': 'Default hour', 'cron_minute': 'Default minute'}
+        help_texts = {
+            'schedule': 'The main switch. Off: no branch is tested by itself (people can still run tests whenever they like). '
+                        'On: the branches that have Every night switched on are tested by themselves, only when they have new commits.',
+            'cron_hour': 'Cron syntax: 21, or 6,18, or */6.',
+            'cron_minute': 'Cron syntax: 0, or 0,30.'}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -42,6 +50,8 @@ class RepoProfileForm(forms.ModelForm):
                     if f.placeholder:
                         widget.attrs['placeholder'] = f.placeholder
                     field = forms.CharField(required = False, label = f.label, help_text = f.help, initial = current[f.name], widget = widget)
+                if f.when:                                       # read by static/repos/when.js: shown only while that other setting has one of these values
+                    field.when = '%s=%s' % (option_name(kind, f.when[0]), '|'.join(f.when[1]))
                 self.fields[name] = field
         self.option_sections = []
 
@@ -102,9 +112,16 @@ class BranchForm(forms.ModelForm):
     class Meta:
         model  = Branch
         fields = ['name', 'scheduled', 'cron_hour', 'cron_minute']
-        widgets = {'name': forms.TextInput(attrs = {'placeholder': 'main', 'autocomplete': 'off'}),
+        widgets = {'name': forms.TextInput(attrs = {'placeholder': 'branch name, such as main', 'autocomplete': 'off'}),
                    'cron_hour': forms.TextInput(attrs = {'placeholder': 'default', 'autocomplete': 'off', 'size': 6}),
                    'cron_minute': forms.TextInput(attrs = {'placeholder': 'default', 'autocomplete': 'off', 'size': 6})}
+
+    def has_changed(self):
+        """A new row that nobody typed a name in is not a branch, whatever else is ticked in it. Without this, an empty row whose
+        "Every night" box was unticked counted as an attempt to add a branch and the save failed with "This field is required"."""
+        if self.is_bound and not self.instance.pk and not (self.data.get(self.add_prefix('name')) or '').strip():
+            return False
+        return super().has_changed()
 
     def _clean_cron(self, name, low, high):
         value = (self.cleaned_data.get(name) or '').strip()
@@ -121,6 +138,14 @@ class BranchForm(forms.ModelForm):
 
 
 class BaseBranchFormSet(BaseInlineFormSet):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # A repository that has branches shows them and nothing else: "Add another branch" adds a row when one is wanted, and an
+        # always-present empty row on every visit is only in the way. A new repository, or one without branches, starts with one
+        # empty row to type in. (Only matters for an unbound formset: a sent form brings its own number of rows.)
+        if self.initial_form_count():
+            self.extra = 0
+
     def kept(self):
         """The branches that will exist after saving: [Branch] built from the valid, not deleted forms."""
         found = []
@@ -135,3 +160,47 @@ class BaseBranchFormSet(BaseInlineFormSet):
 
 BranchFormSet = inlineformset_factory(RepoProfile, Branch, form = BranchForm, formset = BaseBranchFormSet,
                                       extra = 1, can_delete = True)
+
+
+STEPS = {'code': '1 Code', 'tests': '2 Tests', 'branches': '3 Branches', 'workers': '4 Workers'}
+CODE_FIELDS = {'key', 'name', 'description', 'enabled', 'repo_dir', 'checkout_name', 'python', 'env_text'}
+BRANCH_FIELDS = {'schedule', 'cron_hour', 'cron_minute'}
+WORKER_FIELDS = {'worker_count', 'worker_names', 'max_runs', 'max_shards', 'max_parallel', 'step_timeout', 'step_max_time'}
+
+
+def step_of(field):
+    """Which of the four steps of the form a setting is in."""
+    if field in CODE_FIELDS:
+        return 'code'
+    if field == 'adapter' or field.startswith('opt_'):
+        return 'tests'
+    if field in BRANCH_FIELDS or field.startswith('branch-'):
+        return 'branches'
+    if field in WORKER_FIELDS:
+        return 'workers'
+    return 'code'
+
+
+def error_summary(form, formset):
+    """Everything that stopped a save, in page order, for the box at the top of the form: [{label, message, anchor, step,
+    step_name}]. The errors sit beside their fields, which can be far from the Save button and out of sight; this lists them in
+    one place with a link to each."""
+    items = []
+
+    def add(label, messages, anchor, step):
+        items.append({'label': label, 'message': ' '.join(messages), 'anchor': anchor, 'step': step, 'step_name': STEPS[step]})
+
+    for name, messages in form.errors.items():
+        if name == '__all__':
+            add('The settings together', messages, 'repo-form', 'code')
+        else:
+            add(form.fields[name].label or name, messages, form[name].id_for_label, step_of(name))
+    for position, errors in enumerate(formset.errors):
+        for name, messages in errors.items():
+            bound = formset.forms[position][name] if name in formset.forms[position].fields else None
+            add('Branch %d, %s' % (position + 1, (bound.label if bound else name).lower()), messages,
+                bound.id_for_label if bound else 'branch-rows', 'branches')
+    for messages in formset.non_form_errors():
+        add('Branches', [messages], 'branch-rows', 'branches')
+    order = list(STEPS)
+    return sorted(items, key = lambda item: order.index(item['step']))                    # the order of the page, each step's own order kept

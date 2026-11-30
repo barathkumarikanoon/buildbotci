@@ -1,0 +1,15 @@
+# Runs ci-clean-worktrees.service once a day at 18:00 (three hours before the nightly runs at 21:00, so they start on clean worker folders), and once 5 minutes after
+# the machine boots, so a power cut is cleaned up without waiting for the next night. See that file. Install and enable it
+# with the service.
+[Unit]
+Description=CI: remove checkouts left behind by builds, once a day
+
+[Timer]
+OnCalendar=*-*-* 18:00:00
+OnBootSec=5min
+# If the machine was off at 18:00, run once when it is next up.
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

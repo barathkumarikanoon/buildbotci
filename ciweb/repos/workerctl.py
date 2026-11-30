@@ -85,7 +85,8 @@ def run_control(name, action, systemd):
         return True, ''
     text = lines[-1] if lines else 'exit code %d' % done.returncode
     if systemd:
-        text += '; try:  sudo systemctl %s buildbot-worker@%s' % (action, name)
+        # A plain `start` would run the worker now and lose it at the next reboot: when the line is meant to start it, it also enables it.
+        text += '; try:  sudo systemctl %s buildbot-worker@%s' % ('enable --now' if action == 'start' else action, name)
     return False, text
 
 

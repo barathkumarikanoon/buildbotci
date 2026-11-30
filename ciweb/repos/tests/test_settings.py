@@ -1,3 +1,4 @@
+import contextlib
 import io
 import unittest
 import json
@@ -8,7 +9,7 @@ from unittest import mock
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
-from ciweb.repos import publish
+from ciweb.repos import publish, workerplan
 from ciweb.repos.models import Branch, RepoProfile
 from ciweb.runs.tests.test_views import make_repo, make_user
 from hub import repos as hub_repos
@@ -65,7 +66,7 @@ class CreateTest(SettingsTestBase):
 
     def test_a_new_repo_is_saved_with_its_branches_and_default_workers(self):
         reply = self.create()
-        self.assertRedirects(reply, '/settings/repos/egazette', fetch_redirect_response = False)
+        self.assertRedirects(reply, '/settings/repos', fetch_redirect_response = False)               # the form closes after saving
         repo = RepoProfile.objects.get(key = 'egazette')
         self.assertEqual((repo.adapter, repo.python, repo.cron_hour), ('command', '/srv/venvs/egazette/bin/python', '3'))
         self.assertEqual(repo.options['checks'], 'smoke.imports | python -c "import sync"')
@@ -125,6 +126,24 @@ class EditTest(SettingsTestBase):
     def setUp(self):
         super().setUp()
         self.admin.post('/settings/repos/new', post_data())
+
+    def test_saving_closes_the_form_and_the_list_says_what_happened(self):
+        reply = self.admin.post('/settings/repos/egazette', post_data(**{
+            'description': 'changed', 'branch-INITIAL_FORMS': '2', 'branch-0-id': Branch.objects.get(name = 'master').pk,
+            'branch-1-id': Branch.objects.get(name = 'dev').pk}))
+        self.assertRedirects(reply, '/settings/repos', fetch_redirect_response = False)
+        page = self.admin.get(reply['Location']).content.decode()
+        self.assertIn('Saved eGazette. Buildbot picks the change up within a few seconds.', page)
+        self.assertIn('Repository profiles', page)
+        self.assertNotIn('id="repo-form"', page)                              # no form is left open under the message
+        self.assertNotIn('Saved eGazette', self.admin.get('/settings/repos').content.decode())      # shown once
+
+    def test_a_form_with_a_mistake_stays_open_and_nothing_is_saved(self):
+        reply = self.admin.post('/settings/repos/egazette', post_data(**{
+            'cron_hour': '99', 'branch-INITIAL_FORMS': '2', 'branch-0-id': Branch.objects.get(name = 'master').pk,
+            'branch-1-id': Branch.objects.get(name = 'dev').pk}))
+        self.assertEqual(reply.status_code, 200)
+        self.assertIn('id="repo-form"', reply.content.decode())
 
     def test_the_form_shows_what_was_saved(self):
         html = self.admin.get('/settings/repos/egazette').content.decode()
@@ -310,7 +329,8 @@ class AutoCreateWorkersTest(SettingsTestBase):
 
         for target, kwargs in (('ciweb.repos.workerctl.run_control', {'side_effect': fake_control}),
                                ('ciweb.repos.workerctl.is_running', {'side_effect': lambda n, s: n in self.running}),
-                               ('ciweb.repos.workerctl.use_systemd', {'return_value': False})):
+                               ('ciweb.repos.workerctl.use_systemd', {'return_value': False}),
+                               ('ciweb.repos.workerctl.systemd_installed', {'return_value': False})):
             started = mock.patch(target, **kwargs)
             started.start()
             self.addCleanup(started.stop)
@@ -358,8 +378,133 @@ class AutoCreateWorkersTest(SettingsTestBase):
     def test_raising_the_number_of_workers_creates_only_the_new_ones(self):
         self.admin.post('/settings/repos/new', post_data())
         self.created.clear()
-        self.edit_post(worker_count = '4')
+        self.edit_post(worker_count = '4', confirm_workers = self.token(3, 4))
         self.assertEqual(self.created, ['egazette-w4'])
+
+    # ---- changing the number of workers of a saved repository: ask first, then do exactly that ----
+
+    def token(self, old, new):
+        names = lambda n: ['egazette-w%d' % i for i in range(1, n + 1)]
+        return workerplan.token('egazette', names(old), names(new))
+
+    def folder(self, name):
+        return os.path.join(self.tmp.name, 'workers', name)
+
+    def saved_count(self):
+        return RepoProfile.objects.get(key = 'egazette').worker_count
+
+    def three_workers(self):
+        self.admin.post('/settings/repos/new', post_data())
+        self.created.clear()
+        self.assertEqual(sorted(os.listdir(os.path.join(self.tmp.name, 'workers'))), ['egazette-w1', 'egazette-w2', 'egazette-w3'])
+
+    def removing(self, **extra):
+        """Patches for the lowering: nobody is busy, nothing runs under systemd, stopping a worker does nothing."""
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        for target, value in (('ciweb.repos.views.worker_states', {}), ('hub.gitrepo.buildbot_in_use', set()),
+                              ('ciweb.repos.decommission.systemd_unit_active', False),
+                              ('ciweb.repos.decommission.stop_worker_process', 'stopped')):
+            stack.enter_context(mock.patch(target, return_value = extra.get(target, value)))
+
+    def test_raising_the_number_asks_first_and_changes_nothing(self):
+        self.three_workers()
+        self.removing()
+        reply = self.edit_post(worker_count = '5')
+        self.assertEqual(reply.status_code, 200)                                         # the form again, nothing saved
+        page = reply.content.decode()
+        self.assertIn('Add 2 workers?', page)
+        self.assertIn('has 3 workers and will have 5', page)
+        self.assertIn('egazette-w4: the folder %s is created' % self.folder('egazette-w4'), page)
+        self.assertIn('Nothing has been saved yet', page)
+        self.assertIn('name="confirm_workers" value="%s"' % self.token(3, 5), page)
+        self.assertEqual((self.saved_count(), self.created, len(self.snapshot_repos()['egazette'].workers)), (3, [], 3))
+
+    def test_raising_with_the_confirmation_creates_only_the_new_folders(self):
+        self.three_workers()
+        self.removing()
+        reply = self.edit_post(worker_count = '5', confirm_workers = self.token(3, 5))
+        self.assertEqual(reply.status_code, 302)
+        self.assertEqual((self.saved_count(), self.created), (5, ['egazette-w4', 'egazette-w5']))
+        self.assertEqual(len(self.snapshot_repos()['egazette'].workers), 5)
+        self.assertIn('Created the worker folders egazette-w4, egazette-w5', self.follow(reply))
+
+    def test_lowering_the_number_asks_first_and_says_the_results_are_safe(self):
+        self.three_workers()
+        self.removing()
+        reply = self.edit_post(worker_count = '1')
+        page = reply.content.decode()
+        self.assertEqual(reply.status_code, 200)
+        self.assertIn('Delete 2 workers?', page)
+        self.assertIn('deletes their folders, with the checkouts inside them', page)
+        self.assertIn('The test results are not touched', page)
+        self.assertIn('egazette-w2: the worker is stopped and its folder %s is deleted' % self.folder('egazette-w2'), page)
+        self.assertEqual(self.saved_count(), 3)
+        for name in ('egazette-w1', 'egazette-w2', 'egazette-w3'):
+            self.assertTrue(os.path.isdir(self.folder(name)), name)                        # nothing was deleted yet
+
+    def test_lowering_with_the_confirmation_deletes_only_the_removed_folders_and_never_the_results(self):
+        self.three_workers()
+        results = os.path.join(self.tmp.name, 'results', 'egazette', 'runs', 'r1')
+        os.makedirs(results)
+        open(os.path.join(results, 'run.json'), 'w').write('{}')
+        self.removing()
+        with override_settings(RESULTS_DIR = os.path.join(self.tmp.name, 'results')):
+            reply = self.edit_post(worker_count = '1', confirm_workers = self.token(3, 1))
+            page = self.follow(reply)
+        self.assertEqual(reply.status_code, 302)
+        self.assertEqual(self.saved_count(), 1)
+        self.assertTrue(os.path.isdir(self.folder('egazette-w1')))                         # still listed: kept
+        self.assertFalse(os.path.exists(self.folder('egazette-w2')))
+        self.assertFalse(os.path.exists(self.folder('egazette-w3')))
+        self.assertTrue(os.path.exists(os.path.join(results, 'run.json')))                  # the results are untouched
+        self.assertIn('Deleted egazette-w2, egazette-w3 and their folders. The test results were not touched.', page)
+        self.assertEqual(self.snapshot_repos()['egazette'].workers, ['egazette-w1'])
+
+    def test_a_removed_worker_that_runs_a_build_stops_the_whole_save(self):
+        self.three_workers()
+        self.removing(**{'ciweb.repos.views.worker_states': {'egazette-w3': {'connected': True, 'busy': 1}}})
+        reply = self.edit_post(worker_count = '2', confirm_workers = self.token(3, 2))
+        page = reply.content.decode()
+        self.assertEqual(reply.status_code, 200)
+        self.assertIn('egazette-w3 is running a build', page)
+        self.assertIn('Nothing was saved', page)
+        self.assertEqual(self.saved_count(), 3)
+        self.assertTrue(os.path.isdir(self.folder('egazette-w3')))
+        self.assertEqual(len(self.snapshot_repos()['egazette'].workers), 3)
+
+    def test_the_confirmation_of_one_change_does_not_cover_another(self):
+        self.three_workers()
+        self.removing()
+        reply = self.edit_post(worker_count = '1', confirm_workers = self.token(3, 5))     # approved "3 to 5", now asking "3 to 1"
+        self.assertEqual(reply.status_code, 200)
+        self.assertIn('Delete 2 workers?', reply.content.decode())
+        self.assertEqual(self.saved_count(), 3)
+        self.assertTrue(os.path.isdir(self.folder('egazette-w3')))
+
+    def test_when_buildbot_cannot_be_asked_the_save_goes_on_but_the_folders_are_kept(self):
+        self.three_workers()
+        self.removing(**{'ciweb.repos.views.worker_states': None, 'hub.gitrepo.buildbot_in_use': None})
+        reply = self.edit_post(worker_count = '2', confirm_workers = self.token(3, 2))
+        page = self.follow(reply)
+        self.assertEqual(self.saved_count(), 2)
+        self.assertTrue(os.path.isdir(self.folder('egazette-w3')))                          # not deleted: nobody could say it is idle
+        self.assertIn('Buildbot could not be asked whether it is busy, left alone', page)
+
+    def test_a_list_of_names_is_a_change_too(self):
+        self.admin.post('/settings/repos/new', post_data(worker_count = '2', worker_names = 'egazette-w1, spare'))
+        self.created.clear()
+        self.removing()
+        page = self.edit_post(worker_names = 'egazette-w1, other').content.decode()
+        self.assertIn('Change the workers?', page)
+        self.assertIn('other: the folder %s is created' % self.folder('other'), page)
+        self.assertIn('spare: the worker is stopped and its folder %s is deleted' % self.folder('spare'), page)
+
+    def test_a_new_repository_and_an_edit_that_leaves_the_workers_alone_need_no_confirmation(self):
+        self.assertEqual(self.admin.post('/settings/repos/new', post_data()).status_code, 302)
+        reply = self.edit_post(description = 'only the text changed')
+        self.assertEqual(reply.status_code, 302)
+        self.assertEqual(RepoProfile.objects.get(key = 'egazette').description, 'only the text changed')
 
     def test_a_disabled_repository_gets_no_workers(self):
         self.admin.post('/settings/repos/new', post_data(enabled = None))
@@ -486,3 +631,26 @@ class CleanEnvironmentTest(unittest.TestCase):
             self.assertNotIn('CI_UI_SECRET', run.call_args.kwargs['env'])
             workerctl.run_control('eg-1', 'start', True)
             self.assertIsNone(run.call_args.kwargs['env'])
+
+
+class RefusedSystemdHintTest(unittest.TestCase):
+    """When systemctl is refused (the website's account is not root), the line it prints must leave the worker working after a
+    reboot: a plain `start` would run it now and lose it at the next boot."""
+
+    def refused(self, action, systemd = True):
+        from ciweb.repos import workerctl
+        done = mock.Mock(returncode = 1, stdout = b'Failed to start buildbot-worker@eg-1.service: Access denied')
+        with mock.patch('ciweb.repos.workerctl.subprocess.run', return_value = done), mock.patch('os.path.exists', return_value = True):
+            return workerctl.run_control('eg-1', action, systemd)
+
+    def test_starting_a_worker_tells_the_administrator_to_enable_it_too(self):
+        ok, text = self.refused('start')
+        self.assertFalse(ok)
+        self.assertIn('sudo systemctl enable --now buildbot-worker@eg-1', text)
+
+    def test_stopping_or_restarting_keeps_the_plain_action(self):
+        self.assertIn('sudo systemctl stop buildbot-worker@eg-1', self.refused('stop')[1])
+        self.assertIn('sudo systemctl restart buildbot-worker@eg-1', self.refused('restart')[1])
+
+    def test_without_systemd_there_is_no_sudo_hint(self):
+        self.assertNotIn('sudo', self.refused('start', systemd = False)[1])

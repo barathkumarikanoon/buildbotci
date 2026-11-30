@@ -208,9 +208,10 @@ class RunPagesTest(ResultsMixin, TestCase):
         self.get('/r/indianlaw/?page=abc')
         self.get('/r/indianlaw/run/r1/test/fake.differs?page=abc')
 
-    def test_head_requests_work_for_monitoring(self):
+    def test_the_health_check_answers_without_signing_in_and_only_reads(self):
+        self.assertEqual(self.get('/healthz'), 'ok')
         self.assertEqual(self.client.head('/healthz').status_code, 200)
-        self.assertEqual(self.client.head('/r/indianlaw/').status_code, 200)
+        self.assertEqual(self.client.post('/healthz').status_code, 405)
 
     def test_new_run_form_lists_the_catalog_without_failing_shortcuts(self):
         html = self.get('/r/indianlaw/new?tests=fake.same')
@@ -350,6 +351,8 @@ class TriggerTest(ResultsMixin, TestCase):
         run = self.newest()
         self.assertEqual((run['state'], run['result']), ('finished', 'error'))
         self.assertIn('down', run['message'])
+        self.assertEqual({t['status'] for t in run['tests']}, {'aborted'})      # nothing is left "pending"
+        self.assertEqual(run['counts']['pending'], 0)
         self.assertIn('Could not queue the run', self.alice.get('/r/indianlaw/run/%s' % run['id']).content.decode())
 
     def test_validation(self):
@@ -710,7 +713,7 @@ class OverviewTest(ResultsMixin, TestCase):
         self.assertIn('Indian Law', html)
         self.assertIn('eGazette', html)
         self.assertIn('/r/egazette/', html)
-        self.assertIn('Output comparison', html)
+        self.assertIn('Module tests', html)
         self.assertIn('Command checks', html)
 
     def test_the_start_page_leads_with_how_things_are_and_shows_each_branch_history(self):

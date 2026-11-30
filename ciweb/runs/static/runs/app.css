@@ -326,6 +326,8 @@ main { width: 100%; max-width: 90rem; margin: 0 auto; padding: clamp(1rem, 0.5re
 .btn.block { width: 100%; }
 .avatar { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-grad)); color: #fff; font-weight: 700; font-size: 0.9375rem; flex: none; }
 .avatar.sm { width: 1.5rem; height: 1.5rem; font-size: 0.75rem; }
+/* the round letter and the name next to it (people, and who requested a run): a gap, so they do not touch */
+.who-cell { display: inline-flex; align-items: center; gap: 0.625rem; vertical-align: middle; }
 .signout { min-height: var(--touch); min-width: var(--touch); padding: 0.5rem; background: transparent; border: thin solid var(--nav-line); color: var(--nav-ink); border-radius: 0.625rem; box-shadow: none; }
 .signout:hover { border-color: var(--bad-solid); color: #fff; background: var(--bad-solid); }
 .sr { position: absolute; width: 0.0625rem; height: 0.0625rem; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -994,3 +996,13 @@ details.advanced > summary .muted { font-weight: 400; margin-left: 0.5rem; }
   .repo-card .branch-line { grid-template-columns: 1fr auto; row-gap: 0.375rem; }
   .repo-card .branch-line .pips { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* nightly runs: each branch says what it will do, and a branch that will not run by itself looks quieter */
+.branch-rows .row-note { display: block; margin-top: 0.25rem; }
+.branch-rows tr.nightly-off .own-time { opacity: .5; }
+.nightly-default h3 { margin: 0 0 0.375rem; font-size: 1.05rem; }
+.nightly-summary { margin: 0.75rem 0 0; }
+.form-errors ul { margin: 0.5rem 0 0; padding-left: 1.25rem; display: grid; gap: 0.25rem; }
+.form-errors a { font-weight: 600; }
+/* a setting that applies only to one way of working is not shown while another is chosen */
+[data-when][hidden] { display: none; }

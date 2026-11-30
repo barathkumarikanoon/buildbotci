@@ -12,9 +12,12 @@
 </div>
 
 {% if sync_state %}<div class="flash {% if sync_state == 'error' %}error{% else %}info{% endif %}" data-sync="{{ sync_state }}"><strong>Buildbot:</strong> {{ sync_text }}</div>{% endif %}
-{% for error in form.non_field_errors %}<div class="flash error">{{ error }}</div>{% endfor %}
-{% for error in formset.non_form_errors %}<div class="flash error">{{ error }}</div>{% endfor %}
-{% if form.errors and not form.non_field_errors %}<div class="flash error">Some settings need attention; they are marked below.</div>{% endif %}
+{% if error_summary %}
+<div class="flash error form-errors" id="form-errors" role="alert" tabindex="-1">
+  <strong>Nothing was saved. {{ error_summary|length }} setting{{ error_summary|length|pluralize }} need{{ error_summary|length|pluralize:"s," }} attention:</strong>
+  <ul>{% for e in error_summary %}<li data-step="{{ e.step }}"><a href="#{{ e.anchor }}">{{ e.label }}</a> <span class="muted small">({{ e.step_name }})</span>: {{ e.message }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
 
 {% if checks %}
 <div class="card wide checks">
@@ -48,7 +51,7 @@
   <a href="#step-workers" class="step-link" data-step="workers"><span class="num">4</span>Workers</a>
 </nav>
 
-<form method="post" class="repo-form" id="repo-form" data-probe-url="{% url 'repo_probe' %}" data-creating="{% if creating %}1{% else %}0{% endif %}">
+<form method="post" class="repo-form" id="repo-form" data-probe-url="{% url 'repo_probe' %}" data-creating="{% if creating %}1{% else %}0{% endif %}" data-unsaved="{% if reopened %}1{% else %}0{% endif %}">
   {% csrf_token %}
 
   <section class="card wide form-step" id="step-code">
@@ -90,18 +93,18 @@
   </section>
 
   <section class="card wide form-step" id="step-branches">
-    <header class="step-head"><span class="num">3</span><div><h2>Which branches should be tested?</h2><p class="muted">Anyone can run tests on a listed branch when they like. The ones marked <strong>Every night</strong> are also tested by themselves each night, when they have new commits.</p></div></header>
+    <header class="step-head"><span class="num">3</span><div><h2>Which branches should be tested?</h2><p class="muted">Anyone can run tests on a listed branch whenever they like. Switch on <strong>Every night</strong> for the branches that should also be tested by themselves, once a night, when they have new commits. Branches are tested from <span class="mono">origin</span>, so they have to exist there.</p></div></header>
     <p class="branch-suggest" id="branch-suggest" hidden><span class="muted small">Found in the clone, press to add:</span> <span id="branch-chips"></span></p>
     {{ formset.management_form }}
     <div class="table-wrap">
     <table class="grid branch-rows" id="branch-rows">
-      <thead><tr><th>Branch</th><th>Automatic</th><th>Own time <span class="muted small">(optional)</span></th><th class="right"></th></tr></thead>
+      <thead><tr><th>Branch</th><th>Tested by itself</th><th>Time of its nightly run <span class="muted small">(optional: empty uses the default time below)</span></th><th class="right"></th></tr></thead>
       <tbody>
       {% for bform in formset %}
         <tr class="branch-row" data-existing="{% if bform.instance.pk %}1{% else %}0{% endif %}">
           <td>{% for h in bform.hidden_fields %}{{ h }}{% endfor %}{{ bform.name }}{% for e in bform.name.errors %}<span class="bad small">{{ e }}</span>{% endfor %}</td>
           <td><label class="switch">{{ bform.scheduled }}<span>Every night</span></label></td>
-          <td><span class="own-time"><label>At hour {{ bform.cron_hour }}</label><label>minute {{ bform.cron_minute }}</label></span>{% for e in bform.cron_hour.errors %}<span class="bad small">{{ e }}</span>{% endfor %}{% for e in bform.cron_minute.errors %}<span class="bad small">{{ e }}</span>{% endfor %}</td>
+          <td><span class="own-time"><label>At hour {{ bform.cron_hour }}</label><label>minute {{ bform.cron_minute }}</label></span>{% for e in bform.cron_hour.errors %}<span class="bad small">{{ e }}</span>{% endfor %}{% for e in bform.cron_minute.errors %}<span class="bad small">{{ e }}</span>{% endfor %}<span class="row-note muted small" aria-live="polite"></span></td>
           <td class="right">{% if bform.instance.pk %}<span hidden>{{ bform.DELETE }}</span>{% endif %}<button type="button" class="btn ghost danger-text remove-branch" title="Remove this branch">Remove</button></td>
         </tr>
       {% endfor %}
@@ -112,15 +115,17 @@
       <tr class="branch-row" data-existing="0">
         <td>{{ formset.empty_form.name }}</td>
         <td><label class="switch">{{ formset.empty_form.scheduled }}<span>Every night</span></label></td>
-        <td><span class="own-time"><label>At hour {{ formset.empty_form.cron_hour }}</label><label>minute {{ formset.empty_form.cron_minute }}</label></span></td>
+        <td><span class="own-time"><label>At hour {{ formset.empty_form.cron_hour }}</label><label>minute {{ formset.empty_form.cron_minute }}</label></span><span class="row-note muted small" aria-live="polite"></span></td>
         <td class="right"><button type="button" class="btn ghost danger-text remove-branch" title="Remove this branch">Remove</button></td>
       </tr>
     </template>
     <p class="row-actions"><button type="button" class="btn" id="add-branch"><svg class="ico"><use href="#i-plus"/></svg>Add another branch</button></p>
     <div class="nightly-default">
+      <h3>Nightly runs of this repository</h3>
+      <p class="muted small">The main switch for all the branches above, and the time that a branch uses when it has <strong>Every night</strong> on but no time of its own. A branch with <strong>Every night</strong> off never uses this time: it is tested only when someone runs it.</p>
       {% for field in form %}{% if field.name == 'schedule' %}{% include 'repos/_field.html' %}{% endif %}{% endfor %}
       <div class="form-grid">{% for field in form %}{% if field.name == 'cron_hour' or field.name == 'cron_minute' %}{% include 'repos/_field.html' %}{% endif %}{% endfor %}</div>
-      <p class="muted small">This is the default time of the nightly runs. A branch with its own time (above) uses that instead. Cron syntax works: <span class="mono">3,15</span>, <span class="mono">*/20</span>. Branches are tested from <span class="mono">origin</span>, so they have to exist there.</p>
+      <p class="flash info nightly-summary" id="nightly-summary" aria-live="polite" hidden></p>
     </div>
   </section>
 
@@ -138,6 +143,16 @@
     {% if missing_workers %}<div class="flash info">Workers to create on this machine: <span class="mono">{{ missing_workers|join:', ' }}</span>. Run <span class="mono">bin/create-workers {{ profile.key }}</span>, then <span class="mono">bin/workers start {{ profile.key }}</span>.</div>{% endif %}
   </section>
 
+  {% if worker_change %}
+  <section class="flash {% if worker_change.tone == 'danger' %}error{% else %}warning{% endif %} worker-change" id="worker-change" role="alert" data-ok="{{ worker_change.ok }}" data-tone="{{ worker_change.tone }}">
+    <h2 id="worker-change-title">{{ worker_change.title }}</h2>
+    <p id="worker-change-text">{{ worker_change.text }}</p>
+    <ul id="worker-change-items">{% for line in worker_change.items %}<li>{{ line }}</li>{% endfor %}</ul>
+    <p><strong>Nothing has been saved yet.</strong> Tick the box and press Save to go on, or change the numbers.</p>
+    <label class="check"><input type="checkbox" name="confirm_workers" value="{{ worker_change.token }}" id="confirm-workers"> Yes, {{ worker_change.ok|lower }}</label>
+  </section>
+  {% endif %}
+
   <p class="form-summary" id="form-summary" aria-live="polite"></p>
   <div class="form-actions"><button type="submit" class="btn primary big">{% if creating %}Add repository{% else %}Save{% endif %}</button> <a class="btn big" href="{% url 'repo_list' %}">Cancel</a></div>
 </form>
@@ -150,4 +165,4 @@
 </section>
 {% endif %}
 {% endblock %}
-{% block scripts %}<script src="{% static 'repos/repo_form.js' %}"></script>{% endblock %}
+{% block scripts %}<script src="{% static 'repos/probe_rules.js' %}"></script><script src="{% static 'repos/repo_form.js' %}"></script><script src="{% static 'repos/worker_change.js' %}"></script><script src="{% static 'repos/nightly.js' %}"></script><script src="{% static 'repos/unsaved.js' %}"></script><script src="{% static 'repos/when.js' %}"></script>{% endblock %}

@@ -24,6 +24,7 @@ class Field:
     required:    bool = False
     choices:     tuple = ()          # for CHOICE: ((value, label), ...)
     placeholder: str = ''
+    when:        tuple = ()          # (other setting, (values...)): shown only while that setting of the same type has one of them
 
 
 @dataclass

@@ -201,7 +201,8 @@
         if (empty) { empty.querySelector('input[type=text]').value = answer.default_branch; var nightly = empty.querySelector('input[name$="-scheduled"]'); if (nightly) { nightly.checked = true; } }
       }
     }
-    if (python && suggest.python && (!python.value || python.value === auto.python)) { python.value = suggest.python; auto.python = suggest.python; ask(); }
+    var adopted = python ? window.ciProbeRules.adoptPython(python.value, auto.python, suggest.python) : null;
+    if (adopted !== null) { python.value = adopted; auto.python = adopted; ask(); }
     if (suggest.adapter) {
       if (creating && !touched.adapter) {
         var radio = form.querySelector('input[name=adapter][value="' + suggest.adapter + '"]');
@@ -242,10 +243,11 @@
       return box && box.checked;
     }).length;
     var workers = parseInt((byId('id_worker_count') || {}).value, 10) || 0;
+    var masterOn = !byId('id_schedule') || byId('id_schedule').checked;
     var title = ((nameBox && nameBox.value) || (keyBox && keyBox.value) || '').trim();
     if (summaryLine) {
       summaryLine.textContent = (title ? title + ': ' : 'This repository: ') + (card ? card.textContent + ', ' : '') +
-        plural(rows.length, 'branch', 'branches') + (rows.length ? ' (' + nightly + ' tested every night)' : '') + ', ' + plural(workers, 'worker', 'workers') + '.';
+        plural(rows.length, 'branch', 'branches') + (rows.length ? (masterOn ? ' (' + nightly + ' tested every night)' : ' (nightly runs are off)') : '') + ', ' + plural(workers, 'worker', 'workers') + '.';
     }
     var done = {
       code: !!(folder && folder.value.trim() && python && python.value.trim() && keyBox && keyBox.value.trim() && nameBox && nameBox.value.trim()),
@@ -254,6 +256,7 @@
       workers: workers > 0
     };
     var attention = { code: state.folder === false || state.git === false };
+    document.querySelectorAll('#form-errors [data-step]').forEach(function (item) { attention[item.dataset.step] = true; });   // steps a failed save pointed at
     document.querySelectorAll('.step-link').forEach(function (link) {
       var step = link.dataset.step;
       link.classList.toggle('done', !!done[step] && !attention[step]);
@@ -266,4 +269,6 @@
   form.addEventListener('change', refresh);
   refresh();
   if (folder && folder.value.trim()) { ask(); }
+  var failed = byId('form-errors');                                 // a save that did not happen: show why, in one place
+  if (failed) { failed.focus(); }
 })();

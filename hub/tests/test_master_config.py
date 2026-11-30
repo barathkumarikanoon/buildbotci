@@ -81,6 +81,27 @@ class MasterConfigTest(unittest.TestCase):
             self.assertEqual(found['force-egazette-' + branch], 'ForceScheduler')
         self.assertNotIn('force-egazette', found)
 
+    def test_a_builds_checkout_is_released_whatever_happened(self):
+        """A run stopped while `git fetch origin` was still going never got to say what it would do (`sync_action`), and
+        its checkout and folder were then left behind. The steps that remove them must not wait for that."""
+        config = fixtures.repo_config(self.tmp.name, key = 'egazette', adapter = 'command', options = {'checks': 'a.b | true'},
+                                      workers = ['e1'])
+        repos.save_snapshot(os.path.join(self.results, repos.SNAPSHOT_NAME), [config])
+        probe = ("ns = {'__file__': 'master.cfg'}\n"
+                 "exec(compile(open('%s').read(), 'master.cfg', 'exec'), ns)\n"
+                 "import json\n"
+                 "out = {}\n"
+                 "for b in ns['BuildmasterConfig']['builders']:\n"
+                 "    out[b.name] = {sf.kwargs['name']: [bool(sf.kwargs.get('alwaysRun')), 'doStepIf' in sf.kwargs]\n"
+                 "                   for sf in b.factory.steps if sf.kwargs.get('name') in ('release checkout', 'clean up')}\n"
+                 "print(json.dumps(out))\n") % os.path.join(self.master, 'master.cfg')
+        done = subprocess.run([sys.executable, '-c', probe], env = self.environment(), cwd = self.tmp.name,
+                              stdout = subprocess.PIPE, stderr = subprocess.STDOUT)
+        self.assertEqual(done.returncode, 0, done.stdout.decode())
+        found = __import__('json').loads(done.stdout.decode().strip().splitlines()[-1])
+        self.assertEqual(found['egazette-run'], {'release checkout': [True, False], 'clean up': [True, False]})   # always runs, no condition
+        self.assertEqual(found['egazette-shard'], {'release checkout': [True, False]})
+
     def test_an_empty_installation_still_starts(self):
         code, out = self.check()
         self.assertEqual(code, 0, out)

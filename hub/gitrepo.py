@@ -110,10 +110,10 @@ class GitRepo:
         return re.compile(r'^(?P<worker>[^/]+)/(?P<builder>%s|%s)/(?:run-(?P<number>\d+)/)?%s$' % (
             re.escape(self.config.run_builder), re.escape(self.config.shard_builder), re.escape(self.checkout)))
 
-    def sweep(self, base, busy, dry_run = False):
-        """Remove the checkouts that no running build owns: every `<worker>/<key>-run/run-N/<checkout>` and
-        `<worker>/<key>-shard/<checkout>` under `base` (whether git lists them or not), plus empty run folders.
-        `busy` is the set from `buildbot_in_use`. Returns the removed paths. Other checkouts are never touched."""
+    def leftovers(self, base):
+        """Every build checkout of this repository under `base`, whether or not a build still uses it: each
+        `<worker>/<key>-run/run-N/<checkout>` and `<worker>/<key>-shard/<checkout>` (whether git lists it or not).
+        Returns {path: (worker, builder, number)}. Other checkouts are never listed."""
         base    = os.path.abspath(base)
         pattern = self.tree_pattern()
         found   = {}
@@ -132,7 +132,14 @@ class GitRepo:
             note(os.path.join(run_dir, self.checkout))
         for tree in glob.glob(os.path.join(base, '*', self.config.shard_builder, self.checkout)):
             note(tree)
+        return found
 
+    def remove_leftovers(self, found, busy, dry_run = False):
+        """Remove what `leftovers` found, except the checkouts a running build owns (`busy`, from `buildbot_in_use`),
+        plus the empty run folders. Returns the removed paths.
+
+        Order matters: read the disk (`leftovers`) FIRST, ask Buildbot (`buildbot_in_use`) SECOND. A build that starts
+        in between makes a checkout this call never saw, so it cannot be removed; asking first would remove it."""
         removed = []
         for path, (worker, builder, number) in sorted(found.items()):
             if (worker, builder, number) in busy:
@@ -143,6 +150,11 @@ class GitRepo:
                     shutil.rmtree(os.path.dirname(path), ignore_errors = True)
             removed.append(path)
         return removed
+
+    def sweep(self, base, busy, dry_run = False):
+        """`leftovers` and `remove_leftovers` in one call, for a `busy` that is already known (a set, or the empty set
+        when nothing can be running)."""
+        return self.remove_leftovers(self.leftovers(base), busy, dry_run)
 
 
 def buildbot_in_use(url, run_builders = None, shard_builders = None, timeout = 10):

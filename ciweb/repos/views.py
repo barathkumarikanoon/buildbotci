@@ -10,9 +10,9 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from hub import repos as hub_repos
 from ciweb.accounts.views import staff_required
-from ciweb.repos import decommission, health, probe, publish, workerctl
+from ciweb.repos import decommission, health, probe, publish, workerctl, workerplan
 from ciweb.runs import buildbot_client
-from ciweb.repos.forms import BranchForm, BranchFormSet, RepoProfileForm
+from ciweb.repos.forms import BranchForm, BranchFormSet, RepoProfileForm, error_summary
 from ciweb.repos.models import Branch, RepoProfile
 
 
@@ -47,33 +47,49 @@ def repo_list(request):
 def repo_edit(request, key = None):
     profile = find(key) if key else RepoProfile()
     creating = not profile.pk
+    old_workers = profile.worker_list() if profile.pk else []        # before the form changes the object
+    worker_change = None
     if request.method == 'POST':
         form    = RepoProfileForm(request.POST, instance = profile)
         formset = BranchFormSet(request.POST, instance = profile, prefix = 'branch')
         if form.is_valid() and formset.is_valid() and form.cross_check(formset.kept()):
-            with transaction.atomic():
-                saved = form.save()
-                formset.instance = saved
-                formset.save()
-                for position, branch in enumerate(saved.branches.all()):
-                    if branch.position != position:
-                        branch.position = position
-                        branch.save(update_fields = ['position'])
-            publish.publish()
-            if creating:
-                decommission.forget_erase_requests(saved.to_config())
-            messages.success(request, 'Saved %s. Buildbot picks the change up within a few seconds.' % saved.name)
-            if saved.enabled:
-                for level, text in workerctl.create_and_start(saved):
-                    messages.add_message(request, getattr(messages, level.upper()), text)
-            return redirect('repo_edit', key = saved.key)
+            # Raising or lowering the number of workers creates or deletes folders: say so first, and go on only with the
+            # confirmation of exactly this change (it is a token of the old and the new list, not a plain "yes").
+            change = None if creating else workerplan.describe(profile.key, old_workers, form.instance.worker_list(),
+                                                               form.instance.enabled, worker_states())
+            if change and change['blockers']:
+                messages.error(request, workerplan.blocked_text(change))
+            elif change and request.POST.get('confirm_workers') != change['token']:
+                worker_change = change
+            else:
+                with transaction.atomic():
+                    saved = form.save()
+                    formset.instance = saved
+                    formset.save()
+                    for position, branch in enumerate(saved.branches.all()):
+                        if branch.position != position:
+                            branch.position = position
+                            branch.save(update_fields = ['position'])
+                publish.publish()
+                if creating:
+                    decommission.forget_erase_requests(saved.to_config())
+                messages.success(request, 'Saved %s. Buildbot picks the change up within a few seconds.' % saved.name)
+                if saved.enabled:
+                    for level, text in workerctl.create_and_start(saved):
+                        messages.add_message(request, getattr(messages, level.upper()), text)
+                if change:
+                    for level, text in workerplan.delete_removed(change['removed']):
+                        messages.add_message(request, getattr(messages, level.upper()), text)
+                # The form is closed after a save, and what happened (saved, workers made, started or deleted) is shown on the
+                # list of repositories, next to the Buildbot status and the workers, not above a form that is still open.
+                return redirect('repo_list')
     else:
         form    = RepoProfileForm(instance = profile)
         formset = BranchFormSet(instance = profile, prefix = 'branch')
 
     checks, state, state_text, missing, worker_rows = [], None, '', [], []
     if profile.pk:
-        config = profile.to_config()
+        config = find(profile.key).to_config()                       # what is saved, not the form's unsaved values
         checks = health.check(config, settings.WORKERS_DIR)
         worker_rows = health.worker_rows(config, settings.WORKERS_DIR, worker_states())
         state, state_text = publish.sync_state()
@@ -81,7 +97,9 @@ def repo_edit(request, key = None):
     return render(request, 'repos/edit.html', {
         'form': form, 'formset': formset, 'profile': profile, 'creating': not profile.pk,
         'sections': form.sections(), 'checks': checks, 'sync_state': state, 'sync_text': state_text,
-        'missing_workers': missing, 'worker_rows': worker_rows,
+        'missing_workers': missing, 'worker_rows': worker_rows, 'worker_change': worker_change,
+        'error_summary': error_summary(form, formset) if request.method == 'POST' else [],
+        'reopened': request.method == 'POST',          # the form comes back after a POST that was not saved: what it shows is unsaved
         'workers_to_fix': any(r['state'] in ('stopped', 'not_created') for r in worker_rows),
         'worker_summary': health.worker_summary(worker_rows) if worker_rows else '',
     })

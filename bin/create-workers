@@ -12,6 +12,4 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 venv="${CI_UI_VENV:-$HOME/.buildbotci}"
 set -a; . "${CI_ENV:-$HOME/bb-master.env}"; set +a
 cd "$here"
-. "$(dirname "${BASH_SOURCE[0]}")/_login"
-ci_login create-workers "$*"
 exec "$venv/bin/python" manage.py ci_repos workers --create "$@"

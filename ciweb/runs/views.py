@@ -619,10 +619,9 @@ def new_run(request, key):
         buildbot_client.force_build(settings.BUILDBOT_URL, settings.BUILDBOT_USER, settings.BUILDBOT_PASS,
                                     config.force_scheduler_for(branch), params)
     except buildbot_client.BuildbotError as exc:
-        run['state']    = 'finished'
-        run['result']   = 'error'
-        run['message']  = 'Could not queue the run: %s' % exc
-        run['finished'] = now()
+        # The run never reached Buildbot, so none of its tests will ever run: they are not "pending".
+        run = abort_unfinished(run, 'Could not queue the run: %s' % exc)
+        run['state'], run['result'] = 'finished', 'error'
         data.save_run(run_id, run)
         messages.error(request, run['message'])
     return redirect('run_view', key = key, run_id = run_id)

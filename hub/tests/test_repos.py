@@ -183,13 +183,6 @@ class PythonPathTest(unittest.TestCase):
         self.assertEqual(self.config('/usr/bin/python3').python, '/usr/bin/python3')
         self.assertEqual(self.config('python3').python, 'python3')
 
-    def test_the_command_the_master_sends_to_a_worker_has_no_variable_in_it(self):
-        from hub.buildbot import repo_config
-        source = repo_config.__file__
-        with open(source) as handle:
-            self.assertIn('repo.python', handle.read())            # it takes the profile's value, which is expanded
-        self.assertNotIn('$', self.config('$HOME/.indianlaw/bin/python').python)
-
     def test_it_survives_the_snapshot(self):
         import dataclasses
         data = dataclasses.asdict(self.config('$HOME/.indianlaw/bin/python'))

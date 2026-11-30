@@ -6,8 +6,6 @@ env_file="${CI_ENV:-$HOME/bb-master.env}"
 pid_file="${CI_UI_PID_FILE:-$venv/ui.pid}"
 cd "$here"
 set -a; . "$env_file"; set +a
-. "$(dirname "${BASH_SOURCE[0]}")/_login"
-ci_login apply-update ""
 "$venv/bin/pip" install --quiet -r requirements.txt
 "$venv/bin/python" manage.py migrate --noinput
 "$venv/bin/python" manage.py collectstatic --noinput --verbosity 0

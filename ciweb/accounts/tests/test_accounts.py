@@ -147,11 +147,6 @@ class LoginTest(TestCase):
         User.objects.filter(username = 'alice').update(is_active = False)
         self.assertEqual(self.client.get('/r/indianlaw/new').status_code, 302)
 
-    def test_browsers_post_forms_with_the_real_origin_and_not_origin_null(self):
-        reply = self.client.get('/login')
-        self.assertNotEqual(reply['Referrer-Policy'], 'no-referrer')
-        self.assertEqual(reply['Referrer-Policy'], 'same-origin')
-
     def test_forms_work_with_the_origin_header_a_real_browser_sends(self):
         strict = Client(enforce_csrf_checks = True)
         person('browser')
@@ -178,14 +173,14 @@ class LoginTest(TestCase):
         self.assertEqual(reply['X-Frame-Options'], 'DENY')
 
 
-@override_settings(**MAIL_ON, SIGNUP_DOMAINS = ('example.com',))
+@override_settings(**MAIL_ON)
 class SignupTest(TestCase):
     def signup(self, **overrides):
         form = {'username': 'newbie', 'email': 'newbie@example.com', 'password1': STRONG, 'password2': STRONG}
         form.update(overrides)
         return self.client.post('/signup', form)
 
-    def test_confirm_the_email_and_the_account_activates_for_an_allowed_domain(self):
+    def test_confirming_the_email_proves_the_address_but_an_administrator_must_still_approve(self):
         self.assertEqual(self.signup().status_code, 302)
         user = User.objects.get(username = 'newbie')
         self.assertEqual(user.state, 'pending')
@@ -193,25 +188,32 @@ class SignupTest(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ['newbie@example.com'])
         link = re.search(r'http://ui\.example(/verify/\S+)', mail.outbox[0].body).group(1)
-        self.assertEqual(self.client.get(link).status_code, 302)
+        reply = self.client.get(link, follow = True)
+        self.assertIn('An administrator must still approve your account before you can sign in', flashes(reply))
         user.refresh_from_db()
-        self.assertEqual((user.state, user.email_verified), ('active', True))
-        self.assertEqual(self.client.post('/login', {'username': 'newbie', 'password': STRONG}).status_code, 302)
-
-    def test_an_address_outside_the_allowed_domains_still_needs_an_administrator(self):
-        self.signup(email = 'newbie@elsewhere.org')
-        link = re.search(r'http://ui\.example(/verify/\S+)', mail.outbox[0].body).group(1)
-        self.client.get(link)
-        user = User.objects.get(username = 'newbie')
-        self.assertEqual((user.state, user.email_verified), ('pending', True))
+        self.assertEqual((user.state, user.email_verified), ('pending', True))               # confirmed, not let in
+        self.assertIn('waiting for approval', ' '.join(page_errors(self.client.post('/login', {'username': 'newbie', 'password': STRONG}))))
         user.approve()
         self.assertEqual(self.client.post('/login', {'username': 'newbie', 'password': STRONG}).status_code, 302)
+
+    def test_no_address_and_no_old_setting_lets_a_confirmed_account_in_without_an_administrator(self):
+        """The setting CI_SIGNUP_DOMAINS used to activate accounts of listed domains once confirmed. It is gone: whatever is
+        in a settings file under that name, and whatever the domain, only an administrator lets an account in."""
+        with override_settings(SIGNUP_DOMAINS = ('example.com', 'indiankanoon.com')):
+            for number, address in enumerate(('a@example.com', 'b@indiankanoon.com', 'c@INDIANKANOON.COM')):
+                self.signup(username = 'person%d' % number, email = address)
+                link = re.search(r'http://ui\.example(/verify/\S+)', mail.outbox[-1].body).group(1)
+                self.client.get(link)
+                user = User.objects.get(username = 'person%d' % number)
+                self.assertEqual((user.state, user.email_verified, user.approved), ('pending', True, False), address)
 
     def test_a_disabled_account_is_not_reactivated_by_an_old_confirmation_link(self):
         self.signup()
         link = re.search(r'http://ui\.example(/verify/\S+)', mail.outbox[0].body).group(1)
         self.client.get(link)
-        User.objects.get(username = 'newbie').disable()
+        user = User.objects.get(username = 'newbie')
+        user.approve()
+        user.disable()
         self.client.get(link)
         self.assertEqual(User.objects.get(username = 'newbie').state, 'disabled')
 

@@ -1,4 +1,5 @@
-"""The indianlaw regression suite: every test writes an output file that is compared with a committed expected file.
+"""Module tests, the type for a suite whose tests are listed by modules in the repository's own code (the Indian Kanoon
+regression framework): every test writes an output file that is compared with a committed expected file.
 
 The contract with the repository (its `regressions/regression.py`) is described in CLAUDE.md. The tests run inside the
 runner process, in the Python environment of the repo profile, so this adapter imports the application code itself.
@@ -9,6 +10,7 @@ import sys
 import traceback
 
 from hub import diffing, diffparse, dotenv_merge, selection
+from hub.adapters import filematch
 from hub.adapters.base import Adapter, Field, Outcome, PATH, TEXT, Session
 from hub.store import FAILED, PASSED
 
@@ -40,15 +42,17 @@ class OutputComparisonSession(Session):
 
 class OutputComparisonAdapter(Adapter):
     kind        = 'comparison'
-    label       = 'Output comparison'
-    best_for    = 'Repositories that use the Indian Kanoon regression framework.'
-    summary     = ('Each test writes an output that is compared with a stored expected file, and any difference is shown line by line. '
-                   'For repositories that use the Indian Kanoon regression framework (tests listed by regressions/regression.py, '
-                   'expected files in regressions/expected/).')
+    label       = 'Module tests'
+    best_for    = 'Repositories whose tests are listed by modules in their own code, such as the Indian Kanoon regression framework.'
+    summary     = ('The repository lists its tests by module, and each test writes an output that is compared with a stored expected file; any '
+                   'difference is shown line by line. For repositories that use the Indian Kanoon regression framework (tests listed by '
+                   'regressions/regression.py, expected files in regressions/expected/). If an expected file is not found under its exact '
+                   'name, the one file with the same name and another file type is used (header.out finds header.txt).')
     result_kind = 'diff'
     fields = (
-        Field('env_profile', 'Environment profile', TEXT, 'local', required = True,
-              help = 'The application profile the tests run with (the -P option of regression.py), for example local.'),
+        Field('env_profile', 'Environment profile', TEXT, 'local',
+              help = 'Optional. The application profile the tests run with (the -P option of regression.py), for example local. '
+                     'Empty means local.'),
         Field('profile_file', 'Machine settings file', PATH, '',
               help = 'Optional, on each worker: a private file with only the settings that differ on that machine, for example '
                      'DATADIR=/home/you/indianlaw_data. It is merged into .env.<profile> of each checkout; every other setting is kept.',
@@ -90,6 +94,19 @@ class OutputComparisonAdapter(Adapter):
         import regression
         return regression
 
+    # ---- expected files --------------------------------------------------------------------------------------
+
+    def expected_file(self, output):
+        """The expected file of a test that writes `output`: that exact name in `expected/`, or, when there is none, the one file there
+        whose name without its file type is the base name of `output` (`header.out` finds `header.txt`). Never a guess between two: when
+        several have the base name, the exact name is kept and the test reports the file as missing. Returns the path."""
+        exact = os.path.join('expected', output)
+        if os.path.exists(exact):
+            return exact
+        base  = os.path.splitext(output)[0]
+        found = [n for n in filematch.files_of('expected', base) if os.path.splitext(n)[0] == base]
+        return os.path.join('expected', found[0]) if len(found) == 1 else exact
+
     # ---- catalog ---------------------------------------------------------------------------------------------
 
     def catalog(self):
@@ -106,7 +123,7 @@ class OutputComparisonAdapter(Adapter):
                 output = regression.output_filename(tname) if takes else None
                 doc    = (inspect.getdoc(func) or '').split('\n')[0]
                 tests.append({'id': '%s.%s' % (name, tname), 'module': name, 'name': tname, 'output': output, 'doc': doc,
-                              'has_expected': bool(output) and os.path.exists(os.path.join('expected', output))})
+                              'has_expected': bool(output) and os.path.exists(self.expected_file(output))})
         return {'modules': modules, 'tests': tests}
 
     # ---- running ---------------------------------------------------------------------------------------------
@@ -151,8 +168,8 @@ class OutputComparisonAdapter(Adapter):
             return Outcome(FAILED, 'Test returned %r (falsy) instead of a truthy value' % (retval,))
 
         actual   = os.path.join(scratch, 'actual')
-        expected = os.path.join('expected', entry['output'])
-        labels   = ('expected/%s' % entry['output'], 'actual/%s' % entry['output'])
+        expected = self.expected_file(entry['output'])
+        labels   = ('expected/%s' % os.path.basename(expected), 'actual/%s' % entry['output'])
         with open(actual, 'w', encoding = 'utf8', newline = '') as outhandle:
             method(outhandle)
         status, difftext = regression.compare_files(expected, actual, labels = labels)

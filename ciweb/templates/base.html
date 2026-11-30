@@ -71,7 +71,7 @@
         <button type="button" role="radio" aria-checked="false" data-theme-choice="midnight" title="Midnight: dark" aria-label="Midnight theme"><i></i></button>
       </div>
       {% if user.is_authenticated %}
-        <a class="me" href="{% url 'account' %}" title="My account"><span class="avatar">{{ user.username|first|upper }}</span><span class="me-name">{{ user.username }}<small>{% if user.is_staff %}Administrator{% else %}Developer{% endif %}</small></span></a>
+        <a class="me" href="{% url 'account' %}" title="My account"><span class="avatar">{{ user.username|first|upper }}</span><span class="me-name">{{ user.username }}{% if user.is_staff %}<small>Administrator</small>{% endif %}</span></a>
         <form method="post" action="{% url 'logout' %}" class="inline">{% csrf_token %}<button type="submit" class="signout" title="Sign out"><svg class="ico"><use href="#i-out"/></svg><span class="sr">Sign out</span></button></form>
       {% else %}
         <a class="btn primary block" href="{% url 'login' %}">Sign in</a>
@@ -102,6 +102,7 @@
   <ul id="confirm-items" class="doomed"></ul>
   <div class="acts">
     <button type="button" class="btn ghost" id="confirm-no">Cancel</button>
+    <button type="button" class="btn primary" id="confirm-alt" hidden>Save</button>
     <button type="button" class="btn danger" id="confirm-yes">Confirm</button>
   </div>
 </dialog>

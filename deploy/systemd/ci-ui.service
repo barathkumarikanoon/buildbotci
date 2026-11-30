@@ -18,6 +18,7 @@ StartLimitBurst=5
 Type=simple
 User=sushant
 WorkingDirectory=/home/sushant/buildbotci
+Environment=CI_ENV=/home/sushant/bb-master.env
 Environment=CI_UI_VENV=/home/sushant/.buildbotci
 Environment=PYTHONUNBUFFERED=1
 ExecStartPre=/home/sushant/.buildbotci/bin/python /home/sushant/buildbotci/bin/wait-for-db 90

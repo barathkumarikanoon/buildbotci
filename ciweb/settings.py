@@ -175,10 +175,8 @@ RESULTS_DIR       = os.path.expanduser(os.path.expandvars(required('CI_RESULTS_D
 PROFILES_FILE     = '' if TESTING else os.path.expanduser(os.path.expandvars(env('CI_PROFILES_FILE'))) or os.path.join(RESULTS_DIR, 'profiles.json')
 WORKERS_DIR       = os.path.expanduser(os.path.expandvars(env('CI_WORKERS_DIR')))
 AUTO_START_WORKERS = env('CI_AUTO_START_WORKERS', '1') != '0'        # start a repository's workers on this machine when it is saved, or when a person presses the button
-SCRIPT_LOGIN_MINUTES = int(env('CI_LOGIN_MINUTES', '30') or '30')                      # how long one login for the bin/ scripts lasts when unused; 0 = ask every time
 AUTO_CREATE_WORKERS = env('CI_AUTO_CREATE_WORKERS', '1') != '0'      # make a repository's worker folders on this machine when it is saved
 BUILDBOT_URL      = env('CI_BUILDBOT_URL')
 BUILDBOT_USER     = env('CI_BUILDBOT_USER')
 BUILDBOT_PASS     = env('CI_BUILDBOT_PASSWORD') or env('BUILDBOT_UI_PASSWORD')   # the same account as the master's UI login
-SIGNUP_DOMAINS    = tuple(d.strip().lower() for d in env('CI_SIGNUP_DOMAINS').split(',') if d.strip())
 AUTO_NAME         = 'Auto'

@@ -7,6 +7,9 @@
 #   bin/master check       check the configuration that is installed (changes nothing)
 #   bin/master start | stop | restart | reconfig | status
 #
+# stop and restart also remove every build checkout once the master has stopped: no build can go on without it, and
+# no build step is left to remove its own checkout (bin/clean-worktrees --all, see there).
+#
 # The master folder is $CI_MASTER_DIR (default $CI_UI_VENV/master = ~/.buildbotci/master). Without sudo rights over systemd
 # the commands that need it print the line to run. When the unit buildbot-master.service is installed (deploy/systemd/), the
 # master is controlled through systemd; --direct uses the buildbot command on the folder instead, --systemd forces systemd.
@@ -25,11 +28,9 @@ done
 action="${args[0]:-}"
 case "$action" in
   update|check|start|stop|restart|reconfig|status) ;;
-  *) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
-. "$(dirname "${BASH_SOURCE[0]}")/_login"
-case "$action" in check|status) ;; *) ci_login master "$action" ;; esac
 
 [ -d "$master" ] || { echo "No master folder at $master. Create it first (README: buildbot create-master), or set CI_MASTER_DIR." >&2; exit 1; }
 
@@ -51,14 +52,16 @@ ensure_config() {
   if [ ! -f "$master/master.cfg" ]; then cp "$here/hub/buildbot/master.cfg" "$master/master.cfg"; echo "installed master.cfg (the master folder had none)"; fi
 }
 do_check()    { ensure_config; "$bb" checkconfig "$master"; }
+# Only called when the master is stopped, so no running build can lose its checkout.
+sweep_all()   { "$here/bin/clean-worktrees" --all || echo "could not remove the old checkouts; run:  bin/clean-worktrees --all" >&2; }
 
 case "$action" in
   check)    do_check ;;
   status)   if running; then echo "master is running ($master)"; else echo "master is stopped ($master)"; exit 3; fi ;;
   start)    if running; then echo "master is already running"; else do_check && do_start; fi ;;
-  stop)     if running; then do_stop; else echo "master is already stopped"; fi ;;
+  stop)     if running; then do_stop; else echo "master is already stopped"; fi; sweep_all ;;
   reconfig) running || { echo "master is not running; use: bin/master start" >&2; exit 1; }; do_check && do_reconfig ;;
-  restart)  do_check; if running; then do_stop; fi; do_start ;;
+  restart)  do_check; if running; then do_stop; fi; sweep_all; do_start ;;
   update)
     if cmp -s "$here/hub/buildbot/master.cfg" "$master/master.cfg"; then echo "master.cfg is unchanged"; else cp "$here/hub/buildbot/master.cfg" "$master/master.cfg"; echo "copied master.cfg"; fi
     do_check

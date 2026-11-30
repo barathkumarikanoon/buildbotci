@@ -253,6 +253,63 @@ class GitFlowTest(unittest.TestCase):
         self.assertIn('no checkout removed', out)
         self.assertTrue(os.path.exists(tree['w1/indianlaw-run/run-3']))
 
+    def test_a_build_that_starts_while_the_sweep_asks_buildbot_keeps_its_checkout(self):
+        """Runs overlap and each begins with this sweep. A build that appears after Buildbot was asked is not in its list,
+        so the disk must have been read BEFORE asking: what is looked at is then always older than the answer."""
+        base, tree = self.make_trees('w1/indianlaw-run/run-3')
+        fresh = os.path.join(base, 'w2', 'indianlaw-run', 'run-9', 'indianlaw')
+        revision = git(self.source, 'rev-parse', 'HEAD')
+        from unittest import mock
+
+        def a_new_build_starts_meanwhile(*args, **kwargs):
+            self.call('cmd_checkout', dest = fresh, revision = revision)
+            return set()                                   # the answer was true when it was given: run-9 was not there yet
+        with mock.patch.object(gitrepo, 'buildbot_in_use', side_effect = a_new_build_starts_meanwhile):
+            code, _, out = self.call('cmd_sweep', base = base, buildbot_url = 'http://x', all = False, dry_run = False)
+        self.assertTrue(os.path.exists(fresh), out)                    # the new build still has its checkout
+        self.assertFalse(os.path.exists(tree['w1/indianlaw-run/run-3']))   # the old one is gone
+
+    def test_all_refuses_while_buildbot_has_builds_running(self):
+        """`--all` is for a stopped Buildbot. Run by mistake (or after a `stop` that did not really stop), it must not
+        take the checkout from a build that is running."""
+        base, tree = self.make_trees('w1/indianlaw-run/run-3', 'w2/indianlaw-shard')
+        from unittest import mock
+        with mock.patch.object(gitrepo, 'buildbot_in_use', return_value = {('w1', 'indianlaw-run', 3)}):
+            code, _, out = self.call('cmd_sweep', base = base, buildbot_url = 'http://x', all = True, dry_run = False)
+        self.assertEqual(code, 1)
+        self.assertIn('1 build running', out)
+        self.assertTrue(os.path.exists(tree['w1/indianlaw-run/run-3']))
+        self.assertTrue(os.path.exists(tree['w2/indianlaw-shard']))          # nothing at all was removed
+
+    def test_all_can_be_forced_and_needs_no_answer_when_nothing_runs(self):
+        from unittest import mock
+        base, tree = self.make_trees('w1/indianlaw-run/run-3')
+        with mock.patch.object(gitrepo, 'buildbot_in_use', return_value = {('w1', 'indianlaw-run', 3)}):
+            code, _, out = self.call('cmd_sweep', base = base, buildbot_url = 'http://x', all = True, force = True, dry_run = False)
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(tree['w1/indianlaw-run/run-3']))
+        base, tree = self.make_trees('w1/indianlaw-run/run-4')
+        with mock.patch.object(gitrepo, 'buildbot_in_use', return_value = set()):                    # Buildbot answers: nothing runs
+            self.assertEqual(self.call('cmd_sweep', base = base, buildbot_url = 'http://x', all = True, dry_run = False)[0], 0)
+        self.assertFalse(os.path.exists(tree['w1/indianlaw-run/run-4']))
+
+    def test_a_sweep_only_reads_what_is_running_and_never_touches_the_queue(self):
+        """Whatever the sweep asks Buildbot is a plain read of workers, builders and unfinished builds: waiting requests
+        are not read, and nothing is sent that could cancel or change anything."""
+        import io, json
+        from unittest import mock
+        base, tree = self.make_trees('w1/indianlaw-run/run-3')
+        asked = []
+
+        def fake(request, timeout = 0):
+            asked.append((getattr(request, 'get_method', lambda: 'GET')(), getattr(request, 'full_url', request)))
+            return io.StringIO(json.dumps({'workers': [], 'builders': [], 'builds': []}))
+        with mock.patch('urllib.request.urlopen', fake):
+            self.call('cmd_sweep', base = base, buildbot_url = 'http://bb/', all = False, dry_run = False)
+        self.assertTrue(asked)
+        self.assertEqual({method for method, _ in asked}, {'GET'})
+        self.assertEqual(sorted(url.split('/api/v2/')[1] for _, url in asked), ['builders', 'builds?complete__eq=false', 'workers'])
+
     def test_the_sweep_command_with_all_clears_even_if_buildbot_is_down(self):
         base, tree = self.make_trees('w1/indianlaw-run/run-3', 'w1/indianlaw-shard')
         code, _, out = self.call('cmd_sweep', base = base, buildbot_url = 'http://nowhere', all = True, dry_run = False)

@@ -35,6 +35,15 @@ class HeaderTest(TestCase):
             self.assertIn('>A</span>', html, path)
             self.assertNotIn('People', html, path)
 
+    def test_only_administrators_are_labelled_under_their_name(self):
+        self.client.force_login(boss('chief'))
+        self.assertIn('<span class="me-name">chief<small>Administrator</small></span>', self.client.get('/').content.decode())
+        self.client.force_login(person('alice'))
+        html = self.client.get('/').content.decode()
+        self.assertIn('<span class="me-name">alice</span>', html)               # a name and nothing under it
+        self.assertNotIn('Developer', html)
+        self.assertNotIn('Administrator', html)
+
     def test_the_sign_out_button_really_signs_you_out(self):
         self.client.force_login(person('alice'))
         html = self.client.get('/').content.decode()
@@ -151,7 +160,7 @@ class PeoplePageTest(TestCase):
         self.assertEqual(self.client.post('/people/9999/approve').status_code, 302)
 
 
-@override_settings(**MAIL_ON, SIGNUP_DOMAINS = ())
+@override_settings(**MAIL_ON)
 class NotificationTest(TestCase):
     def signup(self):
         return Client().post('/signup', {'username': 'newbie', 'email': 'newbie@example.com', 'password1': STRONG, 'password2': STRONG})

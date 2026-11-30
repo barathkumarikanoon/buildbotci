@@ -54,13 +54,39 @@ def sweep_repos(args):
 def cmd_sweep(args):
     base = repos.expand_path(args.base)
     configs = sweep_repos(args)
-    if args.all:
-        busy = set()
-    else:
-        busy = gitrepo.buildbot_in_use(args.buildbot_url, [c.run_builder for c in configs], [c.shard_builder for c in configs])
-        if busy is None:
+    # 1. Read the disk. 2. Only then ask Buildbot which builds run. 3. Remove. A build that starts after step 1 has a
+    # checkout this command never saw, so it cannot lose it (asking first would remove it as "not running").
+    scanned = []
+    for config in configs:
+        git = gitrepo.GitRepo(config)
+        if not os.path.isdir(config.repo_dir) or git.git('rev-parse', '--git-dir').returncode != 0:
+            continue
+        found = git.leftovers(base)
+        if found:
+            scanned.append((git, found))
+    busy = set()
+    if scanned:
+        running = gitrepo.buildbot_in_use(args.buildbot_url, [c.run_builder for c in configs], [c.shard_builder for c in configs])
+        if args.all:
+            # "Remove everything" is for a stopped Buildbot. When Buildbot answers and has builds running, they own checkouts:
+            # refuse, so a mistaken --all (or a master that was not really stopped) cannot pull the ground from under them.
+            if running and not getattr(args, 'force', False):
+                print('%d build%s running in Buildbot; no checkout removed. Stop the master first (bin/master stop), '
+                      'or add --force to remove their checkouts too.' % (len(running), '' if len(running) == 1 else 's'))
+                return 1
+        elif running is None:
             print('Cannot ask Buildbot which builds are running (%s); no checkout removed' % args.buildbot_url)
             return 0
+        else:
+            busy = running
+    total = 0
+    verb = 'would remove' if args.dry_run else 'removed'
+    for git, found in scanned:
+        for path in git.remove_leftovers(found, busy, dry_run = args.dry_run):
+            print('%s old checkout %s' % (verb, path))
+            total += 1
+    print('%d old checkout%s %s' % (total, '' if total == 1 else 's', 'to remove' if args.dry_run else 'removed'))
+    return 0
     total = 0
     verb = 'would remove' if args.dry_run else 'removed'
     for config in configs:

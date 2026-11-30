@@ -13,9 +13,9 @@ Each repository says how its tests are found and judged (its *test suite type*):
 
 | Type | For | A test passes when |
 |---|---|---|
-| **Output comparison** | `indianlaw` (the Indian Kanoon regression framework) | its output equals `regressions/expected/<name>` |
+| **Module tests** | `indianlaw` (the Indian Kanoon regression framework) | its output equals `regressions/expected/<name>` |
 | **pytest (Python tests)** | a suite run by pytest, for example `legal-chatbot` | pytest says so |
-| **Command checks** | anything runnable from a shell, for example `egazette` | the command exits as expected, and, if you ask for it, prints what a golden file says |
+| **Command checks** | anything runnable from a shell, for example `egazette`, or a list of files to convert and compare | the command ends without an error; or what it prints equals a saved text file; or, for a list of files, what your command saves for each file equals the saved correct result of the same name (`act1.pdf` has `act1.html`, `act1.bluebell`, ...) |
 
 A new type is one small class (`CLAUDE.md`, "Adding a new type of test suite").
 
@@ -89,18 +89,19 @@ BUILDBOT_DB_URL='postgresql+psycopg2://ci:CHANGE-ME@localhost/cidb?options=-csea
 BUILDBOT_WORKER_PASSWORD='CHANGE-ME'
 BUILDBOT_ADMIN_PASSWORD='CHANGE-ME'
 BUILDBOT_UI_PASSWORD='CHANGE-ME'
-BUILDBOT_URL='http://localhost:8010/'
+BUILDBOT_URL='http://127.0.0.1:8010/'
 CI_DIR='$HOME/buildbotci'
 CI_RESULTS_DIR='$HOME/ci-results'
 CI_WORKERS_DIR='$HOME/.buildbotci'
 TZ='Asia/Kolkata'
 
 CI_UI_SECRET='CHANGE-ME-long-random-value'
+CI_UI_SITE_NAME='Indian Kanoon CI'
 CI_UI_DB_SCHEMA='ciweb'
 # same role, password and database as above, without the ?options part
 CI_UI_DB_URL='postgresql+psycopg2://ci:CHANGE-ME@localhost/cidb'
 CI_UI_URL='http://127.0.0.1:8020'
-CI_BUILDBOT_URL='http://localhost:8010/'
+CI_BUILDBOT_URL='http://127.0.0.1:8010/'
 CI_BUILDBOT_USER='ci-ui'
 BUILDBOT_WORKER_INTERFACE='127.0.0.1'
 ```
@@ -109,14 +110,14 @@ Replace every `CHANGE-ME` with your own value and keep the file private (`chmod 
 
 Settings are named `CI_...` (or `BUILDBOT_...`).
 
-**Making both programs use this file.** One file serves the master and the website, and the variable `CI_ENV` says which one. In **every terminal** you start the master, the workers or the website from, run this first:
+**Making both programs use this file.** One file serves the master and the website: `~/bb-master.env`. Every program and every script in `bin/` reads it by default, so with that name you need to do nothing. Keep **only one** settings file: a second one with another `CI_RESULTS_DIR` or `CI_BUILDBOT_USER` is how the website ended up saving repositories where the master does not look and failing to queue runs with "login failed (HTTP 401)". If you must use another file name, `CI_ENV` says which one. In **every terminal** you start the master, the workers or the website from, run this first:
 
 ```bash
-export CI_ENV="$HOME/bb-master.env"     # use your own file name here
+export CI_ENV="$HOME/other.env"         # only when the file is not ~/bb-master.env
 echo $CI_ENV                            # check it
 ```
 
-The setting lasts until you close that terminal; nothing is written to `~/.bashrc` or any other file, so type it again in each new terminal. Without it, everything falls back to `~/bb-master.env`. For one command only, put it in front: `CI_ENV=$HOME/bb-master.env bin/master status`.
+The setting lasts until you close that terminal; nothing is written to `~/.bashrc` or any other file, so type it again in each new terminal. Without it, everything falls back to `~/bb-master.env`. For one command only, put it in front: `CI_ENV=$HOME/other.env bin/master status`.
 
 - The master and the workers are started with the scripts in `bin/` (`bin/master`, `bin/workers`, ...). They load `$CI_ENV` themselves.
 - The website (`python manage.py ...`, `runserver`) reads the same file by itself.
@@ -167,7 +168,7 @@ Sign in as the administrator, open **Manage repositories** and press **Add a rep
 | Clone folder | `$HOME/indianlaw` |
 | Checkout name | `indianlaw` (its code imports itself by that name) |
 | Python | `$HOME/.indianlaw/bin/python` |
-| Test suite type | Output comparison, environment profile `local` (and, if needed, a private settings file such as one with `DATADIR=...`) |
+| Test suite type | Module tests, environment profile `local` (and, if needed, a private settings file such as one with `DATADIR=...`) |
 | Branches | `main`, `2026`; tick the ones tested automatically |
 | Workers | 3 (named `indianlaw-w1` to `indianlaw-w3`) |
 
@@ -187,7 +188,7 @@ bin/workers start indianlaw      # or no name: every worker here
 bin/workers status               # "running, connected to the master"
 ```
 
-`bin/create-workers` makes the folders from a shell, for a worker machine other than the website's, or after a warning on the save. Raising a repository's number of workers handles the new ones the same way. Started this way, workers get none of the CI's settings (no passwords): the master hands each build the few it needs. A worker needs `git`, the repository's Python, its data (for `indianlaw`, `DATADIR` must exist) and write access to `CI_RESULTS_DIR`. On a server with systemd the website cannot start units without sudo, so it shows the `sudo systemctl enable --now buildbot-worker@NAME` line to run; workers on another machine than the website are made and started there (set `CI_AUTO_CREATE_WORKERS=0` and `CI_AUTO_START_WORKERS=0`).
+`bin/create-workers` makes the folders from a shell, for a worker machine other than the website's, or after a warning on the save. Raising a repository's number of workers handles the new ones the same way, and lowering it deletes the removed workers' folders; before either happens, the website asks in a dialog that names the workers and their folders, and says that the test results are not touched (`CLAUDE.md`, "Changing the number of workers of a saved repository"). Started this way, workers get none of the CI's settings (no passwords): the master hands each build the few it needs. A worker needs `git`, the repository's Python, its data (for `indianlaw`, `DATADIR` must exist) and write access to `CI_RESULTS_DIR`. On a server with systemd the website cannot start units without sudo, so it shows the `sudo systemctl enable --now buildbot-worker@NAME` line to run; workers on another machine than the website are made and started there (set `CI_AUTO_CREATE_WORKERS=0` and `CI_AUTO_START_WORKERS=0`).
 
 Open the repository in the website and press **Refresh test list** once for each branch, so the test picker has a list. Then queue a run.
 
@@ -217,6 +218,8 @@ python manage.py test ciweb
 PYTHONPATH=. python -m unittest discover -s hub/tests -t .
 ```
 
+The suite needs no settings file and no secrets, so the CI can test this repository too: add it as a repository of the type **Command checks** with the five checks listed in `CLAUDE.md`, "Testing this repository with the CI itself".
+
 ## Server setup
 
 The same parts, kept running by systemd, with HTTPS in front of the website. Everything needed is in `deploy/`. Nothing in it installs itself: copy a file, edit it, install it.
@@ -227,6 +230,7 @@ The same parts, kept running by systemd, with HTTPS in front of the website. Eve
 | `deploy/systemd/buildbot-master.service` | Runs the master |
 | `deploy/systemd/buildbot-worker@.service` | Runs one worker per instance (`@indianlaw-w1`, `@egazette-w1`, ...) with a memory limit |
 | `deploy/systemd/ci-ui.service` | Runs the website with gunicorn through `bin/run-ui` |
+| `deploy/systemd/ci-clean-worktrees.service`, `.timer` | Once a day at 18:00, and 5 minutes after boot, removes the checkouts that builds left behind (a worker that was killed or lost). Enable with `systemctl enable --now ci-clean-worktrees.timer` |
 | `deploy/nginx/ci.conf` | HTTPS in front of the website |
 
 The master and the website need the database, so their units `Require` and start after the Postgres unit `postgresql@localdbs.service`, and `bin/wait-for-db` holds their start until the database accepts logins. If your cluster instance has another name (`systemctl list-units 'postgresql@*'`), change it in those two files. The CI never installs or edits the Postgres unit itself. Workers talk only to the master, so they depend on the master and not on Postgres.
@@ -253,11 +257,12 @@ Use the real file name in both, owned by the service account with mode 600 (it h
 **4. Install and start.**
 
 ```bash
-sudo cp ~/buildbotci/deploy/systemd/*.service /etc/systemd/system/
+sudo cp ~/buildbotci/deploy/systemd/*.service ~/buildbotci/deploy/systemd/*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now buildbot-master
 cd ~/buildbotci && python manage.py migrate && python manage.py createsuperuser     # once: the tables, then your administrator
 sudo systemctl enable --now ci-ui
+sudo systemctl enable --now ci-clean-worktrees.timer     # removes checkouts that no build step could remove (daily at 18:00 and after a boot)
 ```
 
 Then add your repositories in the website (local step 6), the website makes the worker folders when you save a repository (`bin/create-workers` does it from a shell), then start them, one instance each:
@@ -290,24 +295,11 @@ After you edit `~/bb-master.env`, restart the service that reads it.
 
 ## The `bin/` scripts
 
-**Who may run them.** A script that changes something asks for the user name and password of a website **superuser** (an account made with `python manage.py createsuperuser`, or one an administrator made a superuser) and checks them against the website's accounts. You log in **once for each terminal**; the scripts after that do not ask again:
-
-```bash
-bin/login                    # asks for the name and password once
-bin/master update            # no question
-bin/workers start
-bin/login --who              # who is logged in here
-bin/logout                   # end it (also ends by itself: 30 minutes unused, 8 hours, terminal closed)
-```
-
-Running a script first, without `bin/login`, asks the same way and starts the login. The login also ends if the account is disabled, loses its superuser right or changes its password; `CI_LOGIN_MINUTES` sets the idle time (`0` asks every time). Looking is free: `status`, `check` and every dry run (without `--yes`) ask nothing, and neither do `bin/run-ui` and `bin/wait-for-db`, which systemd runs. Before the first superuser exists nothing is asked, so local setup works in order. Without a terminal (cron) set `CI_ADMIN_USER` and `CI_ADMIN_PASSWORD` for that job. Every use is logged to `$CI_RESULTS_DIR/admin-actions.log`. Details: `CLAUDE.md`, "Who may run the scripts".
-
 All load `~/bb-master.env` by themselves and build every path from `$HOME`. Run them from `~/buildbotci` as the CI account. Those that act on runs, checkouts or workers take a repository key (`KEY`) or `--repo KEY`; without one they cover every repository.
 
 | Command | What it does |
 |---|---|
 | `bin/master update` | Copies `master.cfg` into the master folder, checks it, then starts the master, or reloads it when it already runs (builds are kept). Also `check`, `start`, `stop`, `restart`, `reconfig`, `status` |
-| `bin/login`, `bin/logout` | Log in once for this terminal as a website superuser, so the scripts below that change something do not ask again; end it |
 | `bin/create-workers [KEY]` | Makes the worker folders that do not exist yet on this machine and says how to start them |
 | `bin/workers start\|stop\|restart\|status [KEY] [--worker NAME]` | Starts, stops, restarts or shows the workers on this machine: all, one repository's, or chosen ones. A worker running a build is not stopped unless `--force` |
 | `bin/delete-workers [KEY] [--worker NAME] [--orphans]` | Stops and deletes chosen workers on this machine; the repository stays. Shows what it would do; `--yes` does it |
@@ -315,7 +307,7 @@ All load `~/bb-master.env` by themselves and build every path from `$HOME`. Run 
 | `bin/apply-update` | Installs requirements, migrates, reloads the website |
 | `bin/wait-for-db [SECONDS]` | Waits until the database accepts logins (run by the units before they start) |
 | `bin/prune-runs --days 30` | Lists runs older than 30 days; `--yes` deletes them. Put it in cron: nothing prunes runs by itself |
-| `bin/clean-worktrees` | Removes build checkouts that crashed builds left behind; `--all` only while Buildbot is stopped |
+| `bin/clean-worktrees` | Removes build checkouts that crashed builds left behind, never those of running builds; `--all` only while Buildbot is stopped (it refuses otherwise) |
 | `bin/clear-queue` | Shows unfinished work the master would resume after a crash; `--yes` cancels it. Stop the master first |
 
 Deleting a whole repository (its profile, workers and, if asked, its results) is **Manage repositories → the repository → Delete…** in the website, or `python manage.py ci_repos remove KEY`.

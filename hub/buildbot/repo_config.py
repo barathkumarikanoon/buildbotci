@@ -160,9 +160,11 @@ def build_repo(repo, g):
     run_factory.addStep(ShellCommand(
         name = 'release checkout', workdir = '.',
         command = runner('release', '--dest', run_tree),
-        env = env, usePTY = False, alwaysRun = True, doStepIf = wanted, flunkOnFailure = False, warnOnFailure = False))
+        env = env, usePTY = False, alwaysRun = True, flunkOnFailure = False, warnOnFailure = False))
+    # Both of these run whatever happened, also when the run was stopped before `git fetch origin` set `sync_action`
+    # (so `wanted` is not known): releasing a checkout that was never made, and removing an empty folder, are harmless.
     run_factory.addStep(steps.RemoveDirectory(
-        name = 'clean up', dir = RUN_DIR, alwaysRun = True, doStepIf = wanted, flunkOnFailure = False, warnOnFailure = False))
+        name = 'clean up', dir = RUN_DIR, alwaysRun = True, flunkOnFailure = False, warnOnFailure = False))
 
     # ---- the build of one module of a run, on one worker ------------------------------------------------------
     shard_factory = util.BuildFactory()

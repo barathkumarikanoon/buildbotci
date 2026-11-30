@@ -25,6 +25,28 @@ class UnitTest(unittest.TestCase):
             self.assertTrue(any('bin/wait-for-db' in line for line in setting(text, 'ExecStartPre')), name)
             self.assertNotIn('postgresql.service', ' '.join(setting(text, 'After')), name)
 
+    def test_master_and_web_ui_name_the_same_settings_file(self):
+        master, web = unit('buildbot-master.service'), unit('ci-ui.service')
+        self.assertEqual(setting(master, 'EnvironmentFile'), ['/home/sushant/bb-master.env'])
+        self.assertIn('CI_ENV=/home/sushant/bb-master.env', setting(web, 'Environment'))
+        self.assertEqual(setting(master, 'AssertPathExists'), setting(web, 'AssertPathExists'))
+        self.assertNotIn('bb-master.env', unit('buildbot-worker@.service').replace('do NOT load bb-master.env', ''))
+
+    def test_a_stopped_or_crashed_master_leaves_no_checkouts_behind(self):
+        master = unit('buildbot-master.service')
+        self.assertEqual(setting(master, 'ExecStopPost'), ['-/home/sushant/buildbotci/bin/clean-worktrees --all'])
+        self.assertEqual(setting(master, 'ExecReload'), ['/home/sushant/.buildbotci/bin/buildbot reconfig /home/sushant/.buildbotci/master'])
+
+    def test_the_timer_sweeps_daily_and_never_removes_what_a_running_build_uses(self):
+        service, timer = unit('ci-clean-worktrees.service'), unit('ci-clean-worktrees.timer')
+        self.assertEqual(setting(service, 'Type'), ['oneshot'])
+        self.assertEqual(setting(service, 'ExecStart'), ['/home/sushant/buildbotci/bin/clean-worktrees'])   # no --all: running builds are asked about
+        self.assertIn('CI_ENV=/home/sushant/bb-master.env', setting(service, 'Environment'))
+        self.assertEqual(setting(timer, 'OnCalendar'), ['*-*-* 18:00:00'])          # once a day, before the 21:00 nightly runs
+        self.assertEqual(setting(timer, 'OnBootSec'), ['5min'])                      # a power cut is cleaned up without waiting a day
+        self.assertEqual(setting(timer, 'Persistent'), ['true'])                     # a night the machine was off is not skipped
+        self.assertIn('timers.target', ' '.join(setting(timer, 'WantedBy')))
+
     def test_workers_follow_the_master_and_do_not_need_the_database(self):
         text = unit('buildbot-worker@.service')
         self.assertNotIn(DB, ' '.join(setting(text, 'Requires') + setting(text, 'Wants') + setting(text, 'After')))

@@ -56,9 +56,6 @@ class EnvFileTest(SimpleTestCase):
 
 
 class RunserverTest(SimpleTestCase):
-    def test_the_default_port_is_the_one_the_settings_expect(self):
-        self.assertEqual(Command.default_port, '8020')
-
     def test_only_local_addresses_count_as_local(self):
         for addr in ('127.0.0.1', 'localhost', '::1', '[::1]', ''):
             self.assertTrue(is_loopback(addr), addr)

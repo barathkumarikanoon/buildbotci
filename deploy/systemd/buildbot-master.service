@@ -31,6 +31,10 @@ ExecStartPre=/home/sushant/.buildbotci/bin/python /home/sushant/buildbotci/bin/w
 ExecStart=/home/sushant/.buildbotci/bin/buildbot start --nodaemon /home/sushant/.buildbotci/master
 # systemctl reload buildbot-master: new configuration, running builds are kept.
 ExecReload=/home/sushant/.buildbotci/bin/buildbot reconfig /home/sushant/.buildbotci/master
+# Runs after the master has stopped, whether you stopped it or it crashed: no build can go on without the master and no build
+# step is left to remove its checkout, so every build checkout is removed now. The leading "-" keeps a failure here from
+# marking the unit failed. (A reload does not stop the master, so running builds keep their checkouts.)
+ExecStopPost=-/home/sushant/buildbotci/bin/clean-worktrees --all
 Restart=on-failure
 RestartSec=10
 # The master has to finish writing to the database before it stops; do not cut it short, and do not wait for ever.
