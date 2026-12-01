@@ -5,6 +5,7 @@ import tempfile
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.contrib.messages import get_messages
 from django.test import Client, TestCase, override_settings
 
 from ciweb.repos.models import Branch, RepoProfile
@@ -87,6 +88,14 @@ class RunPagesTest(ResultsMixin, TestCase):
         self.assertIn('r1', html)
         self.assertIn('Nightly at 21:00', html)
         self.assertIn('branch-card failed', html)
+
+    def test_a_disabled_repository_still_shows_its_runs_but_offers_no_rerun_of_failing_tests(self):
+        self.assertIn('Re-run 5 failing', self.get('/r/indianlaw/run/r1'))
+        RepoProfile.objects.filter(key = 'indianlaw').update(enabled = False)
+        html = self.get('/r/indianlaw/run/r1')
+        self.assertIn('failing', html)                          # the results are still readable
+        self.assertNotIn('Re-run', html)
+        self.assertNotIn('/r/indianlaw/new', html)
 
     def test_run_page_lists_failures_first_with_reasons(self):
         html = self.get('/r/indianlaw/run/r1')
@@ -716,29 +725,60 @@ class OverviewTest(ResultsMixin, TestCase):
         self.assertIn('Module tests', html)
         self.assertIn('Command checks', html)
 
-    def test_the_start_page_leads_with_how_things_are_and_shows_each_branch_history(self):
+    def test_the_start_page_is_one_card_per_repository_with_each_branch_history(self):
         html = self.client.get('/').content.decode()
         self.assertNotIn('class="stats', html)
-        self.assertIn('class="health-hero bad"', html)
-        self.assertIn('1 branch is failing', html)
-        self.assertIn('class="repo-card bad"', html)
+        self.assertNotIn('health-hero', html)                # no headline over the cards
+        self.assertNotIn('Everything is passing', html)
+        self.assertNotIn('branch is failing', html)
         self.assertIn('class="pip failed"', html)
-        self.assertIn('Run tests', html.split('class="repo-card bad"')[1])
-        self.assertIn('Indian Law, branch testbranch', html)
-        self.assertIn('5 tests failing', html)
-        self.assertIn('/r/indianlaw/run/r1', html.split('class="health-hero-items"')[1].split('</ul>')[0])
+        self.assertIn('5 failing', html)
 
-    def test_the_start_page_says_so_when_nothing_was_tested_yet(self):
+    def test_a_card_has_no_summary_label_or_coloured_stripe_only_the_result_of_each_branch(self):
+        html = self.client.get('/').content.decode()
+        self.assertNotIn('class="health', html)
+        self.assertNotRegex(html, r'class="repo-card [a-z]')            # the card carries no state class
+        for word in ('Failing', 'Passing', 'Stuck', 'No runs yet'):
+            self.assertNotIn('>%s<' % word, html)
+        cards = html.split('<article class="repo-card">')[1:]
+        self.assertEqual(len(cards), 2)
+        failing = [c for c in cards if '5 failing' in c]
+        self.assertEqual(len(failing), 1)                                   # one repository failed, the other card is untouched
+        self.assertIn('Run tests', failing[0])
+
+    def test_a_branch_that_was_never_tested_says_so_on_its_row(self):
         for path in ('indianlaw', 'egazette'):
             RepoProfile.objects.filter(key = path).update(enabled = (path == 'egazette'))
         html = self.client.get('/').content.decode()
-        self.assertIn('Nothing has been tested yet', html)
-        self.assertIn('class="health-hero idle"', html)
+        self.assertIn('<article class="repo-card">', html)
+        self.assertIn('no runs yet', html)
+        self.assertNotIn('Nothing has been tested yet', html)
 
-    def test_a_disabled_repo_is_not_offered_but_its_results_stay_readable(self):
+    def test_a_disabled_repository_keeps_its_card_and_its_results_but_is_blocked(self):
+        RepoProfile.objects.filter(key = 'indianlaw').update(enabled = False)
+        html = self.client.get('/').content.decode()
+        card = html.split('<article class="repo-card blocked">')[1].split('</article>')[0]
+        self.assertIn('Indian Law', card)
+        self.assertIn('class="pip failed"', card)                                     # the results of its earlier runs are still shown
+        self.assertIn('Indian Law is blocked. Please contact the administrator.', card)
+        self.assertNotIn('Run tests', card)
+        self.assertIn('Run tests', html.split('<article class="repo-card">')[1])      # the other repository is untouched
+        self.assertEqual(self.client.get('/r/indianlaw/').status_code, 200)
+        self.assertIn('/r/indianlaw/run/r1', self.client.get('/r/indianlaw/').content.decode())
+
+    def test_an_administrator_is_told_how_to_turn_a_disabled_repository_on(self):
+        RepoProfile.objects.filter(key = 'indianlaw').update(enabled = False)
+        boss = self.client_class()
+        boss.force_login(make_user('boss', is_staff = True))
+        card = boss.get('/').content.decode().split('<article class="repo-card blocked">')[1].split('</article>')[0]
+        self.assertIn('Indian Law is disabled. Enable it under Manage repositories to run tests.', card)
+
+    def test_the_sidebar_still_lists_a_disabled_repository_marked_as_blocked(self):
         RepoProfile.objects.filter(key = 'egazette').update(enabled = False)
-        self.assertNotIn('eGazette', self.client.get('/').content.decode())
-        self.assertEqual(self.client.get('/r/egazette/').status_code, 200)
+        html = self.client.get('/').content.decode()
+        side = html.split('class="nav-title">Repositories')[1].split('</aside>')[0]
+        self.assertIn('eGazette', side)
+        self.assertIn('blocked', side)
 
     def test_each_repo_has_its_own_results(self):
         self.assertIn('/r/indianlaw/run/r1', self.client.get('/r/indianlaw/').content.decode())
@@ -764,12 +804,17 @@ class OverviewTest(ResultsMixin, TestCase):
         self.assertEqual((reply.status_code, reply['Location']), (302, '/r/indianlaw/run/r1'))
         self.assertEqual(self.client.get('/run/nope').status_code, 404)
 
-    def test_a_disabled_repo_cannot_start_a_run(self):
+    def test_a_disabled_repo_cannot_start_a_run_or_refresh_its_test_list(self):
         RepoProfile.objects.filter(key = 'indianlaw').update(enabled = False)
         with mock.patch.object(buildbot_client, 'force_build') as force:
             reply = self.client.post('/r/indianlaw/new', {'mode': 'all', 'branch': 'main'})
+            self.assertEqual((reply.status_code, reply['Location']), (302, '/r/indianlaw/'))
+            self.assertIn('blocked. Please contact the administrator', ' '.join(m.message for m in get_messages(reply.wsgi_request)))
+            reply = self.client.get('/r/indianlaw/new')                                   # the page to pick tests is not offered either
+            self.assertEqual((reply.status_code, reply['Location']), (302, '/r/indianlaw/'))
+            reply = self.client.post('/r/indianlaw/catalog/refresh', {'branch': 'main'})
+            self.assertEqual(reply.status_code, 302)
         force.assert_not_called()
-        self.assertEqual(reply.status_code, 302)
 
     def test_each_repo_uses_its_own_buildbot_schedulers(self):
         self.store.save_catalog({'modules': {'m': {}}, 'tests': [{'id': 'm.a', 'module': 'm', 'name': 'a', 'output': None}]}, 'main')
@@ -830,6 +875,18 @@ class RepositoryStatusTest(ResultsMixin, TestCase):
         self.assertIn('/settings/repos/indianlaw/workers', html)
         self.assertIn('Create and start workers', html)
 
+    def test_the_alert_button_says_what_the_switches_allow(self):
+        with override_settings(AUTO_CREATE_WORKERS = True, AUTO_START_WORKERS = False):
+            html = self.page(self.boss, {})
+            self.assertIn('>Create workers<', html)
+            self.assertIn('Press &quot;Create workers&quot; to continue', html)
+        with override_settings(AUTO_CREATE_WORKERS = False, AUTO_START_WORKERS = True):
+            self.assertIn('>Start workers<', self.page(self.boss, {}))
+        with override_settings(AUTO_CREATE_WORKERS = False, AUTO_START_WORKERS = False):
+            html = self.page(self.boss, {})
+            self.assertNotIn('/settings/repos/indianlaw/workers', html)
+            self.assertIn('bin/create-workers indianlaw, then bin/workers start indianlaw', html)
+
     def test_other_people_are_told_whom_to_ask_and_get_no_button(self):
         html = self.page(self.plain, {})
         self.assertIn('No worker is connected', html)
@@ -846,11 +903,20 @@ class RepositoryStatusTest(ResultsMixin, TestCase):
         self.assertIn('Buildbot cannot be reached', html)
         self.assertIn('Unknown', html)
 
-    def test_a_disabled_repository_says_so(self):
+    def test_a_disabled_repository_says_so_and_offers_no_way_to_run_tests(self):
         from ciweb.repos.models import RepoProfile
         RepoProfile.objects.filter(key = 'indianlaw').update(enabled = False)
         try:
-            self.assertIn('This repository is disabled', self.page(self.boss, {'indianlaw-w1': {'connected': True, 'busy': 0}}))
+            workers = {'indianlaw-w1': {'connected': True, 'busy': 0}}
+            admin = self.page(self.boss, workers)
+            self.assertIn('This repository is disabled', admin)
+            self.assertIn('Enable it under Manage repositories', admin)
+            other = self.page(self.plain, workers)
+            self.assertIn('This repository is blocked', other)
+            self.assertIn('Please contact the administrator', other)
+            for html in (admin, other):
+                self.assertIn('status-strip', html)                                  # the page and its results stay readable
+                self.assertNotIn('/r/indianlaw/new', html)                           # no Run tests button, no link to pick tests
         finally:
             RepoProfile.objects.filter(key = 'indianlaw').update(enabled = True)
 

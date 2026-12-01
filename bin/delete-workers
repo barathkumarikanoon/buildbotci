@@ -14,7 +14,8 @@
 # with  sudo systemctl disable --now buildbot-worker@<name>.  To delete a whole repository, use  manage.py ci_repos remove.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-venv="${CI_UI_VENV:-$HOME/.buildbotci}"
-set -a; . "${CI_ENV:-$HOME/bb-master.env}"; set +a
+. "$(dirname "${BASH_SOURCE[0]}")/_settings.sh"
+ci_load
+venv="$(ci_value CI_UI_VENV)"
 cd "$here"
 exec "$venv/bin/python" manage.py ci_repos remove-workers "$@"

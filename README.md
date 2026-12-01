@@ -88,8 +88,19 @@ One `KEY='value'` per line. Put a comment on a line of its own, never after a va
 BUILDBOT_DB_URL='postgresql+psycopg2://ci:CHANGE-ME@localhost/cidb?options=-csearch_path%3Dbuildbot'
 BUILDBOT_WORKER_PASSWORD='CHANGE-ME'
 BUILDBOT_ADMIN_PASSWORD='CHANGE-ME'
-BUILDBOT_UI_PASSWORD='CHANGE-ME'
+BUILDBOT_ADMIN_USER='admin'
 BUILDBOT_URL='http://127.0.0.1:8010/'
+BUILDBOT_WWW_PORT='8010'
+BUILDBOT_WORKER_PORT='9989'
+BUILDBOT_WWW_INTERFACE='127.0.0.1'
+BUILDBOT_WORKER_INTERFACE='127.0.0.1'
+# used by the scripts in bin/
+CI_UI_VENV='$HOME/.buildbotci'
+CI_MASTER_DIR='$HOME/.buildbotci/master'
+CI_UI_PID_FILE='$HOME/.buildbotci/ui.pid'
+CI_UI_BIND='127.0.0.1:8020'
+CI_UI_WORKERS='2'
+CI_DB_WAIT_SECONDS='90'
 CI_DIR='$HOME/buildbotci'
 CI_RESULTS_DIR='$HOME/ci-results'
 CI_WORKERS_DIR='$HOME/.buildbotci'
@@ -97,27 +108,51 @@ TZ='Asia/Kolkata'
 
 CI_UI_SECRET='CHANGE-ME-long-random-value'
 CI_UI_SITE_NAME='Indian Kanoon CI'
+# 1 shows detailed error pages: only on your own machine
+CI_UI_DEBUG='1'
+CI_UI_LOG_LEVEL='INFO'
+# empty means none
+CI_UI_ALLOWED_HOSTS=''
+# locally the website runs over plain HTTP, so these are 0; on a server see "HTTPS" below
+CI_UI_SECURE_COOKIES='0'
+CI_UI_BEHIND_PROXY='0'
+CI_UI_HSTS_SECONDS='0'
+CI_UI_SSL_REDIRECT='0'
+# empty host and sender: nothing is emailed (keep the lines)
+CI_SMTP_HOST=''
+CI_SMTP_PORT='587'
+CI_SMTP_USER=''
+CI_SMTP_PASSWORD=''
+CI_SMTP_FROM=''
+CI_SMTP_SECURITY='starttls'
+CI_AUTO_CREATE_WORKERS='1'
+CI_AUTO_START_WORKERS='1'
 CI_UI_DB_SCHEMA='ciweb'
 # same role, password and database as above, without the ?options part
 CI_UI_DB_URL='postgresql+psycopg2://ci:CHANGE-ME@localhost/cidb'
 CI_UI_URL='http://127.0.0.1:8020'
 CI_BUILDBOT_URL='http://127.0.0.1:8010/'
 CI_BUILDBOT_USER='ci-ui'
+# the password of the website's own Buildbot account (CI_BUILDBOT_USER)
+CI_BUILDBOT_PASSWORD='CHANGE-ME'
+# how workers reach the master (host and worker port), and the text of the Admin column on Buildbot's workers page
+CI_WORKER_MASTER='localhost:9989'
+CI_WORKER_ADMIN='CI admin'
 BUILDBOT_WORKER_INTERFACE='127.0.0.1'
 ```
 
-Replace every `CHANGE-ME` with your own value and keep the file private (`chmod 600 ~/bb-master.env`). Make the secret with `python3 -c "import secrets; print(secrets.token_hex(32))"`. The paths, `BUILDBOT_URL` and `CI_BUILDBOT_URL` have no default: the master, the runner and the website stop with an error that names the missing one. All other settings are in `CLAUDE.md`. Do not set `CI_UI_SECURE_COOKIES` or `CI_UI_BEHIND_PROXY` locally: the website runs over plain HTTP there.
+Replace every `CHANGE-ME` with your own value and keep the file private (`chmod 600 ~/bb-master.env`). Make the secret with `python3 -c "import secrets; print(secrets.token_hex(32))"`. Give every password its own random value. `CI_BUILDBOT_USER` and `CI_BUILDBOT_PASSWORD` are the name and password of the website's own Buildbot account: the master creates that account from them and the website signs in with them, both from this one file. People who sign in to Buildbot's own pages use the `admin` account (`BUILDBOT_ADMIN_PASSWORD`). After changing `hub/buildbot/master.cfg` run `bin/master update`, and restart the website after changing a password. **Nothing has a default.** Every setting in the block above must be in the file, and none stands in for another: the master, the runner, the website and the scripts stop with an error that names the missing one. `CI_ENV` itself has no default either. A setting that switches a feature off (`CI_UI_ALLOWED_HOSTS`, the `CI_SMTP_...` lines, `CI_UI_DB_SCHEMA`) keeps its line with an empty value. The repo profiles are always written to `<CI_RESULTS_DIR>/profiles.json`. All other settings are in `CLAUDE.md`. Keep `CI_UI_SECURE_COOKIES` and `CI_UI_BEHIND_PROXY` at `0` locally: the website runs over plain HTTP there. The complete list with every setting is `deploy/bb-master.env.example`; what each one does is in `CLAUDE.md`.
 
 Settings are named `CI_...` (or `BUILDBOT_...`).
 
-**Making both programs use this file.** One file serves the master and the website: `~/bb-master.env`. Every program and every script in `bin/` reads it by default, so with that name you need to do nothing. Keep **only one** settings file: a second one with another `CI_RESULTS_DIR` or `CI_BUILDBOT_USER` is how the website ended up saving repositories where the master does not look and failing to queue runs with "login failed (HTTP 401)". If you must use another file name, `CI_ENV` says which one. In **every terminal** you start the master, the workers or the website from, run this first:
+**Making both programs use this file.** One file serves the master and the website, and `CI_ENV` names it: there is no default file name, so every script in `bin/`, `manage.py` (except `manage.py test`) and the units stop with "CI_ENV is not set" until it is named. Keep **only one** settings file: a second one with another `CI_RESULTS_DIR` or `CI_BUILDBOT_USER` is how the website ended up saving repositories where the master does not look and failing to queue runs with "login failed (HTTP 401)". In **every terminal** you start the master, the workers or the website from, run this first:
 
 ```bash
-export CI_ENV="$HOME/other.env"         # only when the file is not ~/bb-master.env
+export CI_ENV="$HOME/bb-master.env"      # the settings file; use your own file name here
 echo $CI_ENV                            # check it
 ```
 
-The setting lasts until you close that terminal; nothing is written to `~/.bashrc` or any other file, so type it again in each new terminal. Without it, everything falls back to `~/bb-master.env`. For one command only, put it in front: `CI_ENV=$HOME/other.env bin/master status`.
+The setting lasts until you close that terminal; nothing is written to `~/.bashrc` or any other file, so type it again in each new terminal. For one command only, put it in front: `CI_ENV=$HOME/bb-master.env bin/master status`.
 
 - The master and the workers are started with the scripts in `bin/` (`bin/master`, `bin/workers`, ...). They load `$CI_ENV` themselves.
 - The website (`python manage.py ...`, `runserver`) reads the same file by itself.
@@ -139,7 +174,7 @@ Nothing about one particular repository goes in this file. Its folder, Python, b
 **4. Master**
 
 ```bash
-set -a; . "${CI_ENV:-$HOME/bb-master.env}"; set +a     # only for this one-time command
+set -a; . "$CI_ENV"; set +a     # only for this one-time command (CI_ENV must be set, see above)
 buildbot create-master --db "$BUILDBOT_DB_URL" ~/.buildbotci/master   # once: makes the tables in the buildbot schema
 cd ~/buildbotci
 bin/master update       # copies master.cfg, checks it, starts the master
@@ -156,7 +191,7 @@ python manage.py createsuperuser    # your administrator login
 python manage.py runserver          # http://127.0.0.1:8020
 ```
 
-`manage.py` reads `~/bb-master.env` by itself. `runserver` reloads when you change code, templates or the style sheet. It is for your own machine only.
+`manage.py` reads the file `CI_ENV` names by itself. `runserver` reloads when you change code, templates or the style sheet. It is for your own machine only.
 
 **6. Add your first repository** (in the browser)
 
@@ -180,7 +215,7 @@ Saving writes the repository to Buildbot within seconds (the page says when Buil
 
 **7. Workers** (every repository has its own)
 
-Saving a repository in the website makes its worker folders on this machine **and starts the workers**; the page says what it did. For a repository that already exists, press **Create and start workers** on its page (the **Workers** card shows each worker as Connected, Busy, Not connected or Not created). From a shell:
+Saving a repository in the website makes its worker folders on this machine **and starts the workers**, as far as the two settings `CI_AUTO_CREATE_WORKERS` and `CI_AUTO_START_WORKERS` allow; the page says what it did. For a repository that already exists, press the button on its page (the **Workers** card shows each worker as Connected, Busy, Not connected or Not created). The button says what the two settings allow, and does only that: **Create and start workers** when both are `1`, **Create workers** or **Start workers** when only one is, and no button when both are `0` (the page then says what to run by hand). From a shell:
 
 ```bash
 cd ~/buildbotci
@@ -243,13 +278,15 @@ The master and the website need the database, so their units `Require` and start
 cp ~/buildbotci/deploy/bb-master.env.example ~/bb-master.env && chmod 600 ~/bb-master.env
 ```
 
+The master unit sets `CI_ENV` itself (see below); in your own terminal, `export CI_ENV=~/bb-master.env` before using the scripts.
+
 Fill in every `CHANGE-ME` and `<...>` value. Set `CI_UI_URL` to the real `https://` address.
 
 **3. Edit the units.** They are written for the account `sushant` and `/home/sushant/...`. For another account, replace those in all three files. systemd does not expand `$HOME`, and `%h` means `/root` in system units, so write absolute paths.
 
 Name the settings file in the units, not with `export` (a service does not see what you type in a terminal):
 
-- `buildbot-master.service`: `EnvironmentFile=/home/<account>/bb-master.env`
+- `buildbot-master.service`: `EnvironmentFile=/home/<account>/bb-master.env` and `Environment=CI_ENV=/home/<account>/bb-master.env` (so `bin/wait-for-db` and `bin/clean-worktrees` read the same file)
 - `ci-ui.service`: `Environment=CI_ENV=/home/<account>/bb-master.env` (so `bin/run-ui` reads the same file)
 
 Use the real file name in both, owned by the service account with mode 600 (it holds the passwords). After you edit the file, run `sudo systemctl restart buildbot-master ci-ui`. The workers do not load it.
@@ -295,7 +332,7 @@ After you edit `~/bb-master.env`, restart the service that reads it.
 
 ## The `bin/` scripts
 
-All load `~/bb-master.env` by themselves and build every path from `$HOME`. Run them from `~/buildbotci` as the CI account. Those that act on runs, checkouts or workers take a repository key (`KEY`) or `--repo KEY`; without one they cover every repository.
+All load the file `CI_ENV` names by themselves (they stop if it is not set) and build every path from `$HOME`. Run them from `~/buildbotci` as the CI account. Those that act on runs, checkouts or workers take a repository key (`KEY`) or `--repo KEY`; without one they cover every repository.
 
 | Command | What it does |
 |---|---|

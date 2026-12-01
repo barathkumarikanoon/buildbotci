@@ -316,8 +316,9 @@ class BrandTest(SettingsTestBase):
         html = self.admin.get('/').content.decode()
         self.assertNotIn('class="stats', html)
         self.assertNotIn('branches passing', html)
-        self.assertIn('Nothing has been tested yet', html)
-        self.assertIn('Nightly at 21:00', html)
+        self.assertNotIn('Nothing has been tested yet', html)      # no headline: the card of the repository says it
+        self.assertIn('no runs yet', html)                          # said on the row of the branch
+        self.assertNotIn('Nightly at', html)                       # the card does not show a nightly time
 
 
 class WritingRulesTest(SettingsTestBase):

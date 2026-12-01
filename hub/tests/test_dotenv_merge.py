@@ -103,6 +103,74 @@ class PrepareCommandTest(unittest.TestCase):
         with open(os.path.join(self.tree, '.env.ikoffice')) as handle:
             self.assertEqual(handle.read(), 'DATADIR=/d\n')
 
+    def run_with_contents(self, contents, path, env_profile = 'local'):
+        config = fixtures.repo_config(self.tmp.name, repo_dir = self.tree,
+                                      options = {'env_profile': env_profile, 'profile_file': path, 'profile_contents': contents})
+        fixtures.write_profiles(self.results, config)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ops.cmd_prepare(fixtures.run_args(self.results, tree = self.tree))
+        return code, out.getvalue()
+
+    def test_a_new_settings_file_is_made_from_the_text_and_then_merged(self):
+        path = os.path.join(self.tmp.name, 'private', 'deeper', 'mine.env')       # the folders do not exist yet
+        code, text = self.run_with_contents('DATADIR=/d\nTOKEN=secret\n', path)
+        self.assertEqual(code, 0)
+        self.assertIn('created', text)
+        self.assertIn('DATADIR, TOKEN', text)
+        self.assertNotIn('secret', text)
+        with open(path) as handle:
+            self.assertEqual(handle.read(), 'DATADIR=/d\nTOKEN=secret\n')
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(os.path.join(self.tree, '.env.local')) as handle:
+            self.assertIn('DATADIR=/d', handle.read())
+
+    def test_an_existing_file_gets_the_settings_added_and_nothing_else_changes(self):
+        path = os.path.join(self.tmp.name, 'mine.env')
+        with open(path, 'w') as handle:
+            handle.write('# mine\nKEEP=1\nDATADIR=/old\n')
+        os.chmod(path, 0o640)
+        code, text = self.run_with_contents('DATADIR=/new\nEXTRA=2\n', path)
+        self.assertIn('updated', text)
+        with open(path) as handle:
+            self.assertEqual(handle.read(), '# mine\nKEEP=1\nDATADIR=/new\nEXTRA=2\n')
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+
+    def test_a_file_that_already_has_the_settings_is_not_rewritten(self):
+        path = os.path.join(self.tmp.name, 'mine.env')
+        with open(path, 'w') as handle:
+            handle.write('DATADIR=/d\n')
+        before = os.stat(path).st_mtime_ns
+        code, text = self.run_with_contents('DATADIR=/d\n', path)
+        self.assertEqual(os.stat(path).st_mtime_ns, before)
+        self.assertNotIn('created', text)
+        self.assertNotIn('updated', text)
+
+    def test_the_form_checks_the_text_and_needs_a_path(self):
+        from hub.adapters import adapter_class
+        comparison = adapter_class('comparison')
+        options, problems = comparison.clean_options({'env_profile': 'local', 'profile_file': '', 'profile_contents': 'DATADIR=/d'})
+        self.assertIn('profile_file', problems)
+        options, problems = comparison.clean_options({'env_profile': 'local', 'profile_file': '/x/y.env',
+                                                      'profile_contents': 'DATADIR=/d\nnot a setting\n# fine\n'})
+        self.assertEqual(list(problems), ['profile_contents'])
+        self.assertIn('line 2', problems['profile_contents'])
+        options, problems = comparison.clean_options({'env_profile': 'local', 'profile_file': '/x/y.env', 'profile_contents': 'A=1\nB=2'})
+        self.assertEqual(problems, {})
+
+    def test_the_plan_names_what_an_existing_file_would_get_and_never_the_values(self):
+        from hub.adapters import adapter_class
+        comparison = adapter_class('comparison')
+        path = os.path.join(self.tmp.name, 'mine.env')
+        self.assertEqual(comparison.file_plan({'profile_file': path, 'profile_contents': ''}), None)
+        plan = comparison.file_plan({'profile_file': path, 'profile_contents': 'A=1\n'})
+        self.assertEqual((plan['exists'], plan['changes']), (False, []))
+        with open(path, 'w') as handle:
+            handle.write('A=1\nB=old\n')
+        plan = comparison.file_plan({'profile_file': path, 'profile_contents': 'A=1\nB=new\nC=3\n'})
+        self.assertEqual((plan['exists'], plan['changes']), (True, ['B', 'C']))
+        self.assertNotIn('new', repr(plan['changes']))
+
     def test_only_suites_that_need_it_get_a_prepare_step(self):
         from hub.adapters import adapter_class
         self.assertTrue(adapter_class('comparison').has_prepare({'profile_file': '/x'}))

@@ -16,12 +16,13 @@
 # deleting them is bin/delete-workers.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-venv="${CI_UI_VENV:-$HOME/.buildbotci}"
 action="${1:-}"
 case "$action" in
   start|stop|restart|status) shift ;;
   *) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
-set -a; . "${CI_ENV:-$HOME/bb-master.env}"; set +a
+. "$(dirname "${BASH_SOURCE[0]}")/_settings.sh"
+ci_load
+venv="$(ci_value CI_UI_VENV)"
 cd "$here"
 exec "$venv/bin/python" manage.py ci_repos "$action-workers" "$@"

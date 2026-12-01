@@ -12,6 +12,9 @@ from ciweb.repos import publish
 from ciweb.repos.models import Branch, RepoProfile
 
 RESULT_PARTS = ('runs', 'state', 'catalogs')
+LEGACY_SETTINGS = ('CI_BRANCHES', 'CI_WORKERS', 'CI_PYTHON', 'CI_REPO_DIR', 'CI_REGRESSION_PROFILE', 'CI_PROFILE_FILE',
+                   'CI_CRON_HOUR', 'CI_CRON_MINUTE', 'CI_MAX_RUNS', 'CI_MAX_SHARDS', 'CI_MAX_PARALLEL_SHARDS',
+                   'CI_STEP_TIMEOUT', 'CI_STEP_MAX_TIME')
 
 
 class Command(BaseCommand):
@@ -57,7 +60,7 @@ class Command(BaseCommand):
 
     def do_export(self, options):
         if not settings.PROFILES_FILE:
-            raise CommandError('Set CI_RESULTS_DIR or CI_PROFILES_FILE')
+            raise CommandError('Set CI_RESULTS_DIR')
         changed = publish.publish()
         self.stdout.write('%s %s' % ('written' if changed else 'already up to date:', settings.PROFILES_FILE))
 
@@ -73,7 +76,10 @@ class Command(BaseCommand):
                 folder = os.path.join(settings.WORKERS_DIR, name)
                 if os.path.exists(os.path.join(folder, 'buildbot.tac')):
                     if options['create'] and workerctl.info_is_placeholder(folder):
-                        workerctl.write_info(folder, name, profile)
+                        try:
+                            workerctl.write_info(folder, name, profile)
+                        except workerctl.WorkerError as exc:
+                            raise CommandError(str(exc))
                         self.stdout.write('exists   %s (its description in Buildbot was Buildbot\'s placeholder; updated, restart the worker to show it)' % name)
                     else:
                         self.stdout.write('exists   %s' % name)
@@ -195,22 +201,26 @@ class Command(BaseCommand):
         env = os.environ
         if RepoProfile.objects.filter(key = 'indianlaw').exists():
             raise CommandError('The repository profile indianlaw already exists.')
-        branches = [b.strip() for b in env.get('CI_BRANCHES', '').split(',') if b.strip()]
-        if not branches:
-            raise CommandError('CI_BRANCHES is not set: there is nothing to seed from. Add the repository in the website instead.')
-        ci_dir  = hub_repos.expand_path(env.get('CI_DIR', os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))))
-        repo_dir = hub_repos.expand_path(env.get('CI_REPO_DIR') or os.path.join(os.path.dirname(ci_dir), 'indianlaw'))
-        options_ = {'env_profile': env.get('CI_REGRESSION_PROFILE', 'local'), 'profile_file': env.get('CI_PROFILE_FILE', '')}
-        workers = [w.strip() for w in env.get('CI_WORKERS', '').split(',') if w.strip()]
+        # Every old setting has to be given: nothing is guessed or filled in (CI_PROFILE_FILE may be empty).
+        missing = [name for name in LEGACY_SETTINGS if name not in env or (not env[name] and name != 'CI_PROFILE_FILE')]
+        if missing:
+            raise CommandError('seed-legacy needs every old setting, and these are not set: %s. '
+                               'Add the repository in the website instead.' % ', '.join(missing))
+        branches = [b.strip() for b in env['CI_BRANCHES'].split(',') if b.strip()]
+        workers = [w.strip() for w in env['CI_WORKERS'].split(',') if w.strip()]
+        if not branches or not workers:
+            raise CommandError('CI_BRANCHES and CI_WORKERS must each list at least one name.')
+        repo_dir = hub_repos.expand_path(env['CI_REPO_DIR'])
+        options_ = {'env_profile': env['CI_REGRESSION_PROFILE'], 'profile_file': env['CI_PROFILE_FILE']}
         profile = RepoProfile(
             key = 'indianlaw', name = 'Indian Law', description = 'Regression tests of the indianlaw application',
             adapter = 'comparison', options = options_, repo_dir = repo_dir, checkout_name = 'indianlaw',
-            python = env.get('CI_PYTHON', 'python3'),
-            cron_hour = env.get('CI_CRON_HOUR', '21'), cron_minute = env.get('CI_CRON_MINUTE', '0'),
-            worker_count = len(workers) or 3, worker_names = ','.join(workers),
-            max_runs = int(env.get('CI_MAX_RUNS', '8')), max_shards = int(env.get('CI_MAX_SHARDS', '32')),
-            max_parallel = int(env.get('CI_MAX_PARALLEL_SHARDS', '0')),
-            step_timeout = int(env.get('CI_STEP_TIMEOUT', '7200')), step_max_time = int(env.get('CI_STEP_MAX_TIME', '21600')))
+            python = env['CI_PYTHON'],
+            cron_hour = env['CI_CRON_HOUR'], cron_minute = env['CI_CRON_MINUTE'],
+            worker_count = len(workers), worker_names = ','.join(workers),
+            max_runs = int(env['CI_MAX_RUNS']), max_shards = int(env['CI_MAX_SHARDS']),
+            max_parallel = int(env['CI_MAX_PARALLEL_SHARDS']),
+            step_timeout = int(env['CI_STEP_TIMEOUT']), step_max_time = int(env['CI_STEP_MAX_TIME']))
         target = os.path.join(settings.RESULTS_DIR, 'indianlaw')
         moves  = [(os.path.join(settings.RESULTS_DIR, part), os.path.join(target, part)) for part in RESULT_PARTS
                   if os.path.isdir(os.path.join(settings.RESULTS_DIR, part)) and not os.path.exists(os.path.join(target, part))]

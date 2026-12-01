@@ -41,10 +41,7 @@ def expand_command(value):
 
 
 def default_snapshot_path(results_root = None):
-    """Where the snapshot is: CI_PROFILES_FILE, else `profiles.json` inside the results folder."""
-    explicit = os.environ.get('CI_PROFILES_FILE')
-    if explicit:
-        return expand_path(explicit)
+    """Where the snapshot is: always `profiles.json` inside the results folder (the one given, or CI_RESULTS_DIR)."""
     root = results_root or os.environ.get('CI_RESULTS_DIR')
     return os.path.join(expand_path(root), SNAPSHOT_NAME) if root else ''
 

@@ -8,7 +8,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
-from ciweb.repos import health, publish
+from ciweb.repos import health, publish, workerctl
 from ciweb.repos.models import RepoProfile
 from ciweb.runs import activity, buildbot_client, fmt
 from hub import diffparse, selection
@@ -93,41 +93,30 @@ def run_summary(repo, run):
                 done = (counts.get('total') or 0) - (counts.get('pending') or 0) - (counts.get('running') or 0))
 
 
+def blocked_text(repo, staff):
+    """What a person is told when a disabled repository is asked to start something: an administrator learns how to turn it on,
+    everybody else is told to contact one. The results of earlier runs stay readable either way."""
+    if staff:
+        return '%s is disabled. Enable it under Manage repositories to run tests.' % repo.name
+    return '%s is blocked. Please contact the administrator.' % repo.name
+
+
 def failing_count(run):
     counts = (run or {}).get('counts') or {}
     return (counts.get('failed') or 0) + (counts.get('error') or 0) + (counts.get('no_expected') or 0)
 
 
-HEALTH_LABEL = {'bad': 'Failing', 'warn': 'Stuck', 'run': 'Running', 'ok': 'Passing', 'idle': 'No runs yet'}
-HEALTH_ORDER = ('bad', 'warn', 'run', 'ok', 'idle')
 HISTORY_LENGTH = 12
-
-
-def overview_hero(level, items, cards):
-    """The headline of the start page: one sentence that says how things are, in the colour of the worst thing."""
-    failing = sum(1 for item in items if item['level'] == 'bad')
-    if level == 'bad':
-        title = '%d branch%s failing' % (failing, ' is' if failing == 1 else 'es are')
-        text  = 'The latest run of %s did not pass. Open it to see which tests and why.' % ('this branch' if failing == 1 else 'each of them')
-    elif level == 'warn':
-        title, text = 'Some runs are stuck', 'They will not finish by themselves. Open the repository to see why.'
-    elif level == 'run':
-        title, text = 'Tests are running', 'Nothing has failed. The results appear here as each run ends.'
-    elif level == 'ok':
-        title, text = 'Everything is passing', 'The latest run of every tested branch passed.'
-    else:
-        title, text = 'Nothing has been tested yet', 'Open a repository and press Run tests, or wait for its nightly time.'
-    return {'level': level, 'title': title, 'text': text}
 
 
 @require_safe
 def index(request):
-    """The start page: how things are (one headline), what is wrong, and every enabled repository with the history of each branch."""
-    cards, attention = [], []
+    """The start page: one card for every repository, with the history of each of its branches. A disabled repository keeps its
+    card and its results, but it says it is blocked and offers no way to run tests."""
+    cards = []
     live = activity.buildbot_live()
-    for repo in RepoProfile.objects.filter(enabled = True).prefetch_related('branches'):
+    for repo in RepoProfile.objects.all().prefetch_related('branches'):
         data   = store(repo)
-        config = repo.to_config()
         recent = activity.settle(data.list_runs(limit = 80)[0], live)                      # newest first
         busy   = activity.settle(data.list_runs(limit = 20, state = 'running', recent = 100)[0] + data.list_runs(limit = 20, state = 'queued', recent = 100)[0], live)
         here   = reverse('repo_runs', args = [repo.key])
@@ -142,24 +131,10 @@ def index(request):
                           'history': [{'badge': r.get('result') or r.get('state') or 'pending',
                                        'title': '%s, %s' % (fmt.label(r.get('result') or r.get('state') or 'pending'), fmt.ago(r.get('started') or r.get('created')))}
                                       for r in reversed(runs[:HISTORY_LENGTH])]})
-            if bad:
-                attention.append({'level': 'bad', 'url': reverse('run_view', args = [repo.key, run['id']]),
-                                  'title': '%s, branch %s' % (repo.name, branch.name),
-                                  'text': '%d test%s failing, %s' % (bad, '' if bad == 1 else 's', fmt.ago(run.get('started') or run.get('created')))})
         progress = activity.summary(busy)
-        for kind, one, many in (('waiting', '1 run waits for a worker', '%d runs wait for a worker'),
-                                ('stalled', '1 run stopped without an end', '%d runs stopped without an end')):
-            if progress[kind]:
-                attention.append({'level': 'warn', 'url': here, 'title': repo.name, 'text': one if progress[kind] == 1 else many % progress[kind]})
-        badges = [line['badge'] for line in lines]
-        level  = ('bad' if any(line['bad'] for line in lines) else 'warn' if progress['waiting'] or progress['stalled']
-                  else 'run' if progress['running'] or 'running' in badges else 'ok' if 'passed' in badges else 'idle')
-        cards.append({'repo': repo, 'lines': lines, 'activity': progress, 'url': here, 'level': level, 'health': HEALTH_LABEL[level],
-                      'new_url': reverse('new_run', args = [repo.key]),
-                      'nightly': ('Nightly at %s' % clock_text(config.cron_hour, config.cron_minute)
-                                  if config.schedule and config.scheduled_branches else 'Tested on request only')})
-    worst = min((c['level'] for c in cards), key = HEALTH_ORDER.index, default = 'idle')
-    return render(request, 'runs/home.html', {'cards': cards, 'attention': attention[:4], 'hero': overview_hero(worst, attention, cards)})
+        cards.append({'repo': repo, 'lines': lines, 'activity': progress, 'url': here, 'new_url': reverse('new_run', args = [repo.key]),
+                      'enabled': repo.enabled, 'blocked': '' if repo.enabled else blocked_text(repo, request.user.is_staff)})
+    return render(request, 'runs/home.html', {'cards': cards})
 
 
 def connected_workers():
@@ -178,6 +153,7 @@ def repo_status(repo, config, busy, staff):
     rows = health.worker_rows(config, settings.WORKERS_DIR, states)
     up = sum(1 for r in rows if r['state'] in (health.CONNECTED, health.BUSY))
     sync, sync_text = publish.sync_state()
+    button = workerctl.button()
     waiting = sum(1 for r in busy if r.get('state') in ('queued', 'waiting'))
     if states is None:
         workers = {'label': 'Workers', 'value': 'Unknown', 'level': 'idle', 'note': 'Buildbot could not be asked'}
@@ -188,14 +164,20 @@ def repo_status(repo, config, busy, staff):
                if config.schedule and config.scheduled_branches else {'label': 'Nightly runs', 'value': 'Off', 'level': 'idle', 'note': 'runs start on request only'})
     alert = None
     if not repo.enabled:
-        alert = {'level': 'warn', 'title': 'This repository is disabled', 'text': 'Nothing is tested and nobody can start a run until an administrator enables it.'}
+        alert = ({'level': 'warn', 'title': 'This repository is disabled',
+                  'text': 'New runs are blocked and nothing is tested by itself. The results of earlier runs stay here. Enable it under Manage repositories to test again.'}
+                 if staff else
+                 {'level': 'warn', 'title': 'This repository is blocked',
+                  'text': 'New runs are blocked. Please contact the administrator. The results of earlier runs stay here.'})
     elif states is None:
         alert = {'level': 'bad', 'title': 'Buildbot cannot be reached', 'text': 'Runs cannot start until the Buildbot master is running. An administrator can check it with bin/master status.'}
     elif not up:
         alert = {'level': 'bad', 'title': 'No worker is connected',
                  'text': ('%d run%s waiting for one. ' % (waiting, ' is' if waiting == 1 else 's are') if waiting else 'A run you start now would wait until one connects. ') +
-                         ('Create and start the workers to continue.' if staff else 'Ask an administrator to start the workers.'),
-                 'action': staff}
+                         (('Press "%s" to continue.' % button['label'] if button['label']
+                           else 'Please create your own workers: bin/create-workers %s, then bin/workers start %s.' % (repo.key, repo.key))
+                          if staff else 'Ask an administrator to start the workers.'),
+                 'action': staff and bool(button['label']), 'label': button['label']}
     elif sync == 'error':
         alert = {'level': 'bad', 'title': 'Buildbot could not load this repository\'s settings', 'text': sync_text}
     return [workers, nightly], alert
@@ -321,7 +303,7 @@ def run_view(request, key, run_id):
                            for v in ('passed', 'failed', 'error', 'no_expected', 'aborted', 'running', 'pending')],
         'failing_selected': status == 'failing',
         'failing_count': len(failing),
-        'rerun_url': fmt.with_query(reverse('new_run', args = [key]), tests = ' '.join(failing), branch = run.get('branch')) if failing else '',
+        'rerun_url': fmt.with_query(reverse('new_run', args = [key]), tests = ' '.join(failing), branch = run.get('branch')) if failing and repo.enabled else '',
         'message_class': 'error' if run.get('result') in ('error', 'aborted') else 'info',
         'badge': run.get('result') or activity.settled_state(run, activity.buildbot_live() if live else None),
         'short_rev': (run.get('revision') or '-')[:12],
@@ -538,6 +520,9 @@ def repo_branches(repo):
 @require_http_methods(['GET', 'POST'])
 def new_run(request, key):
     repo     = get_repo(key)
+    if not repo.enabled:
+        messages.warning(request, blocked_text(repo, request.user.is_staff))
+        return redirect('repo_runs', key = key)
     config   = repo.to_config()
     branches = repo_branches(repo)
     data     = store(repo)
@@ -571,7 +556,6 @@ def new_run(request, key):
             'module_count': len(catalog['modules']), 'test_count': len(catalog['tests']),
             'revision_short': (catalog.get('revision') or '')[:8],
             'configured': bool(settings.BUILDBOT_URL) and repo.enabled,
-            'repo_disabled': not repo.enabled,
             'index_url': reverse('repo_runs', args = [key]),
             'new_url': reverse('new_run', args = [key]), 'refresh_url': reverse('refresh_catalog', args = [key]),
             'catalog_error': error,
@@ -584,9 +568,6 @@ def new_run(request, key):
     if branch not in branches:
         messages.error(request, 'Branch must be one of: %s' % ', '.join(branches))
         return redirect('new_run', key = key)
-    if not repo.enabled:
-        messages.error(request, '%s is disabled; enable it before running tests.' % repo.name)
-        return redirect('repo_runs', key = key)
     catalog = data.catalog(branch)
     known   = {t['id']: t for t in catalog['tests']}
     chosen  = [i for i in request.POST.getlist('tests') if i in known]
@@ -697,6 +678,9 @@ def stop_run(request, key, run_id):
 @require_POST
 def refresh_catalog(request, key):
     repo     = get_repo(key)
+    if not repo.enabled:
+        messages.warning(request, blocked_text(repo, request.user.is_staff))
+        return redirect('repo_runs', key = key)
     branches = repo_branches(repo)
     branch   = (request.POST.get('branch') or branches[0]).strip()
     who      = request.user.username

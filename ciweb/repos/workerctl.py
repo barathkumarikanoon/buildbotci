@@ -168,13 +168,16 @@ def info_is_placeholder(folder):
 
 
 def write_info(folder, name, profile):
-    """What Buildbot's workers page shows for the worker. `admin`: `CI admin` (or CI_WORKER_ADMIN, if set). `host`: the
+    """What Buildbot's workers page shows for the worker. `admin`: the text of CI_WORKER_ADMIN (required). `host`: the
     worker's name and what it does, for example `indianlaw-w1 runs test modules of Indian Law (indianlaw)`.
     The worker sends both when it connects, so a running worker has to be restarted to show a change."""
+    admin = os.environ.get('CI_WORKER_ADMIN')
+    if not admin:
+        raise WorkerError('CI_WORKER_ADMIN is not set')
     info = os.path.join(folder, 'info')
     os.makedirs(info, exist_ok = True)
     with open(os.path.join(info, 'admin'), 'w', encoding = 'utf8') as handle:
-        handle.write((os.environ.get('CI_WORKER_ADMIN') or 'CI admin') + '\n')
+        handle.write(admin + '\n')
     with open(os.path.join(info, 'host'), 'w', encoding = 'utf8') as handle:
         handle.write('%s runs test modules of %s (%s)\n' % (name, profile.name, profile.key))
 
@@ -184,7 +187,9 @@ def create_worker(profile, name):
     password = os.environ.get('BUILDBOT_WORKER_PASSWORD')
     if not password:
         raise WorkerError('BUILDBOT_WORKER_PASSWORD is not set')
-    master = os.environ.get('CI_WORKER_MASTER', 'localhost:%s' % os.environ.get('BUILDBOT_WORKER_PORT', '9989'))
+    master = os.environ.get('CI_WORKER_MASTER')
+    if not master:
+        raise WorkerError('CI_WORKER_MASTER is not set')
     binary = os.path.join(os.path.dirname(sys.executable), 'buildbot-worker')
     folder = os.path.join(settings.WORKERS_DIR, name)
     try:
@@ -231,20 +236,36 @@ def start_missing(profile, mode = 'auto'):
     return started, problems
 
 
-def create_and_start(profile, explicit = False):
-    """The two steps after a repository is saved (the settings CI_AUTO_CREATE_WORKERS and CI_AUTO_START_WORKERS can switch
-    them off) or when a person presses the button (`explicit`: always). Returns [(level, text)] for the page."""
+def button():
+    """What the button on the pages does and says. It follows the two settings, exactly as saving a repository does:
+    {'create': bool, 'start': bool, 'label': the words on the button, or None when both are switched off (nothing to press)}."""
+    create, start = settings.AUTO_CREATE_WORKERS, settings.AUTO_START_WORKERS
+    label = {(True, True): 'Create and start workers', (True, False): 'Create workers', (False, True): 'Start workers'}.get((create, start))
+    return {'create': create, 'start': start, 'label': label}
+
+
+def by_hand(profile):
+    """The text for when the website is told to do neither: what the administrator runs instead."""
+    return 'Please create your own workers: this site is set not to make or start them (CI_AUTO_CREATE_WORKERS and CI_AUTO_START_WORKERS are 0). Run bin/create-workers %s, then bin/workers start %s.' % (
+        profile.key, profile.key)
+
+
+def create_and_start(profile):
+    """What the website does for the workers after a repository is saved, and when a person presses the button: the same
+    steps, each only when its setting (CI_AUTO_CREATE_WORKERS, CI_AUTO_START_WORKERS) is 1. Returns [(level, text)] for the page."""
     notes = []
-    if explicit or settings.AUTO_CREATE_WORKERS:
+    if settings.AUTO_CREATE_WORKERS:
         made, problem = create_missing(profile)
         if made:
             notes.append(('success', 'Created the worker folders %s on this machine.' % ', '.join(made)))
         if problem:
             notes.append(('warning', 'The workers could not all be created (%s). Run bin/create-workers %s.' % (problem, profile.key)))
-    if explicit or settings.AUTO_START_WORKERS:
+    if settings.AUTO_START_WORKERS:
         started, problems = start_missing(profile)
         if started:
             notes.append(('success', 'Started the workers %s. They join the master in a few seconds.' % ', '.join(started)))
         for text in problems:
             notes.append(('warning', 'Could not start %s' % text))
+    elif any(level == 'success' for level, _ in notes):
+        notes.append(('info', 'They are not started: CI_AUTO_START_WORKERS is 0. Start them with bin/workers start %s, or with systemd.' % profile.key))
     return notes

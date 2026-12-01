@@ -439,11 +439,13 @@ class WorkerControlTest(DecommissionBase):
 class WorkerInfoTest(DecommissionBase):
     """What Buildbot's workers page shows for each worker."""
 
-    def create(self, *args):
+    def create(self, *args, **env):
         out = io.StringIO()
+        settings_ = dict(BUILDBOT_WORKER_PASSWORD = 'x', CI_WORKER_ADMIN = 'CI admin', CI_WORKER_MASTER = 'localhost:9989')
+        settings_.update(env)
         with mock.patch('subprocess.run') as run:
             run.return_value = mock.Mock(returncode = 0, stdout = b'')
-            with mock.patch.dict(os.environ, {'BUILDBOT_WORKER_PASSWORD': 'x'}):
+            with mock.patch.dict(os.environ, settings_):
                 call_command('ci_repos', 'workers', 'egazette', '--create', *args, stdout = out)
         return out.getvalue()
 
@@ -454,8 +456,7 @@ class WorkerInfoTest(DecommissionBase):
     def test_a_new_worker_says_what_it_is_and_where_it_runs(self):
         import shutil
         shutil.rmtree(os.path.join(self.workers, 'eg-2'))
-        with mock.patch.dict(os.environ, {'CI_WORKER_ADMIN': ''}):
-            self.create()
+        self.create()
         self.assertEqual(self.info('eg-2', 'host'), 'eg-2 runs test modules of Indian Law (egazette)')
         self.assertEqual(self.info('eg-2', 'admin'), 'CI admin')
         self.assertNotIn(self.workers, self.info('eg-2', 'host'))
@@ -463,9 +464,17 @@ class WorkerInfoTest(DecommissionBase):
     def test_the_admin_text_can_be_set(self):
         import shutil
         shutil.rmtree(os.path.join(self.workers, 'eg-2'))
-        with mock.patch.dict(os.environ, {'CI_WORKER_ADMIN': 'CI team <ci@example.com>'}):
-            self.create()
+        self.create(CI_WORKER_ADMIN = 'CI team <ci@example.com>')
         self.assertEqual(self.info('eg-2', 'admin'), 'CI team <ci@example.com>')
+
+    def test_a_worker_is_not_made_without_the_admin_text_or_the_master_address(self):
+        import shutil
+        from django.core.management.base import CommandError
+        for name in ('CI_WORKER_ADMIN', 'CI_WORKER_MASTER'):
+            shutil.rmtree(os.path.join(self.workers, 'eg-2'), ignore_errors = True)
+            with self.assertRaises(CommandError) as caught:
+                self.create(**{name: ''})
+            self.assertIn('%s is not set' % name, str(caught.exception))
 
     def test_buildbots_placeholder_texts_are_replaced(self):
         profile_path = os.path.join(self.workers, 'eg-1')
@@ -473,8 +482,7 @@ class WorkerInfoTest(DecommissionBase):
         os.makedirs(os.path.join(profile_path, 'info'))
         open(os.path.join(profile_path, 'info', 'admin'), 'w').write('Your Name Here <admin@youraddress.invalid>\n')
         open(os.path.join(profile_path, 'info', 'host'), 'w').write('Please put a description of this build host here\n')
-        with mock.patch.dict(os.environ, {'CI_WORKER_ADMIN': ''}):
-            text = self.create()
+        text = self.create()
         self.assertIn('placeholder', text)
         self.assertEqual(self.info('eg-1', 'admin'), 'CI admin')
         self.assertEqual(self.info('eg-1', 'host'), 'eg-1 runs test modules of Indian Law (egazette)')

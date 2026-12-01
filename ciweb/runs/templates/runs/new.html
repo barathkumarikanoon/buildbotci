@@ -8,7 +8,7 @@
     <p class="sub">Pick what to run. The worker fetches the branch and tests its latest commit; the run is recorded under your name, <strong>{{ user.username }}</strong>.</p>
   </div>
 </div>
-{% if repo_disabled %}<div class="flash error">{{ repo.name }} is disabled. Enable it under Repository profiles to run tests.</div>{% elif not configured %}<div class="flash error">CI_BUILDBOT_URL is not set, so runs cannot be queued from this page.</div>{% endif %}
+{% if not configured %}<div class="flash error">CI_BUILDBOT_URL is not set, so runs cannot be queued from this page.</div>{% endif %}
 
 <nav class="branch-tabs" aria-label="Branch">
   {% for tab in branch_tabs %}

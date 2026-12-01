@@ -30,8 +30,11 @@
 <div class="card wide workers-status">
   <div class="card-head">
     <h2>Workers <span class="muted small">{{ worker_summary }}</span></h2>
-    {% if profile.enabled and workers_to_fix %}<form method="post" action="{% url 'repo_workers' profile.key %}" class="inline-form">{% csrf_token %}<button type="submit" class="btn primary">Create and start workers</button></form>{% endif %}
+    {% if profile.enabled and workers_to_fix and worker_button.label %}<form method="post" action="{% url 'repo_workers' profile.key %}" class="inline-form">{% csrf_token %}<button type="submit" class="btn primary">{{ worker_button.label }}</button></form>{% endif %}
   </div>
+  {% if profile.enabled and workers_to_fix and not worker_button.label %}
+  <div class="flash info">Please create your own workers: this site is set not to make or start them (<span class="mono">CI_AUTO_CREATE_WORKERS</span> and <span class="mono">CI_AUTO_START_WORKERS</span> are 0). Run <span class="mono">bin/create-workers {{ profile.key }}</span>, then <span class="mono">bin/workers start {{ profile.key }}</span>.</div>
+  {% endif %}
   <p class="muted small">Whether each worker is connected to the Buildbot master right now. A worker that is not connected cannot take a module of a run, so runs wait for the others.</p>
   <table class="grid">
     <thead><tr><th>Worker</th><th>Status</th><th>What to do</th></tr></thead>
@@ -150,6 +153,16 @@
     <ul id="worker-change-items">{% for line in worker_change.items %}<li>{{ line }}</li>{% endfor %}</ul>
     <p><strong>Nothing has been saved yet.</strong> Tick the box and press Save to go on, or change the numbers.</p>
     <label class="check"><input type="checkbox" name="confirm_workers" value="{{ worker_change.token }}" id="confirm-workers"> Yes, {{ worker_change.ok|lower }}</label>
+  </section>
+  {% endif %}
+
+  {% if machine_change %}
+  <section class="flash warning worker-change" id="machine-change" role="alert">
+    <h2>{{ machine_change.title }}</h2>
+    <p>{{ machine_change.text }}</p>
+    <ul>{% for name in machine_change.items %}<li class="mono">{{ name }}</li>{% endfor %}</ul>
+    <p><strong>Nothing has been saved yet.</strong> Tick the box and press Save to go on, or change the file path or the settings.</p>
+    <label class="check"><input type="checkbox" name="confirm_machine_file" value="{{ machine_change.token }}" id="confirm-machine-file"> Yes, {{ machine_change.ok|lower }}</label>
   </section>
   {% endif %}
 

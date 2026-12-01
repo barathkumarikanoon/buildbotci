@@ -24,9 +24,17 @@ def parse(text):
     return values
 
 
+class SettingsFileNotNamed(RuntimeError):
+    pass
+
+
 def load(path = None):
+    """Read the settings file: the path given, or the one `CI_ENV` names. There is no default file name."""
     del CONFLICTS[:]
-    path = os.path.expanduser(os.path.expandvars(path or os.environ.get('CI_ENV') or '~/bb-master.env'))
+    path = path or os.environ.get('CI_ENV')
+    if not path:
+        raise SettingsFileNotNamed('CI_ENV is not set. Name the settings file, for example: export CI_ENV=/path/to/bb-master.env')
+    path = os.path.expanduser(os.path.expandvars(path))
     try:
         with open(path, 'r', encoding = 'utf8') as handle:
             values = parse(handle.read())

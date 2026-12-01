@@ -21,7 +21,7 @@ def sync_state():
     """How far the master is: ('applied' | 'pending' | 'error' | 'unknown', text)."""
     path = settings.PROFILES_FILE
     if not path:
-        return 'unknown', 'Profiles are not written to a file (CI_PROFILES_FILE and CI_RESULTS_DIR are not set).'
+        return 'unknown', 'Profiles are not written to a file (CI_RESULTS_DIR is not set).'
     applied = hub_repos.read_applied(path)
     if not applied:
         return 'unknown', 'The Buildbot master has not reported yet. It reports when it starts; check that it is running.'

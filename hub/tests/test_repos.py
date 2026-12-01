@@ -151,12 +151,12 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(repos.text_version(a), repos.text_version(repos.snapshot_text([config()])))
         self.assertNotEqual(repos.text_version(a), repos.text_version(b))
 
-    def test_the_snapshot_is_looked_for_next_to_the_results(self):
+    def test_the_snapshot_is_always_inside_the_results_folder(self):
         old = os.environ.pop('CI_PROFILES_FILE', None)
         try:
             self.assertEqual(repos.default_snapshot_path('/data/res'), '/data/res/profiles.json')
-            os.environ['CI_PROFILES_FILE'] = '/etc/ci/p.json'
-            self.assertEqual(repos.default_snapshot_path('/data/res'), '/etc/ci/p.json')
+            os.environ['CI_PROFILES_FILE'] = '/etc/ci/p.json'     # no longer a setting: it changes nothing
+            self.assertEqual(repos.default_snapshot_path('/data/res'), '/data/res/profiles.json')
         finally:
             os.environ.pop('CI_PROFILES_FILE', None)
             if old:

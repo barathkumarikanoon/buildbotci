@@ -3,10 +3,13 @@ import io
 import unittest
 import json
 import os
+import re
 import tempfile
 from unittest import mock
 
+from django.contrib.messages import get_messages
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
 from ciweb.repos import publish, workerplan
@@ -247,7 +250,9 @@ class CommandTest(SettingsTestBase):
         os.makedirs(os.path.join(results, 'runs', 'r1'))
         os.makedirs(os.path.join(results, 'state'))
         env = {'CI_BRANCHES': 'main,2026', 'CI_PYTHON': '/py/indianlaw', 'CI_WORKERS': 'w1,w2,w3', 'CI_REGRESSION_PROFILE': 'prod',
-               'CI_PROFILE_FILE': '/p/private.env', 'CI_REPO_DIR': '/srv/indianlaw', 'CI_CRON_HOUR': '22', 'CI_MAX_PARALLEL_SHARDS': '3'}
+               'CI_PROFILE_FILE': '/p/private.env', 'CI_REPO_DIR': '/srv/indianlaw', 'CI_CRON_HOUR': '22', 'CI_MAX_PARALLEL_SHARDS': '3',
+               'CI_CRON_MINUTE': '0', 'CI_MAX_RUNS': '8', 'CI_MAX_SHARDS': '32', 'CI_STEP_TIMEOUT': '7200',
+               'CI_STEP_MAX_TIME': '21600'}
         with override_settings(RESULTS_DIR = results):
             self.run_command('seed-legacy', '--dry-run', env = env)
             self.assertFalse(RepoProfile.objects.exists())
@@ -261,6 +266,20 @@ class CommandTest(SettingsTestBase):
             self.assertFalse(os.path.exists(os.path.join(results, 'runs')))
             with self.assertRaises(Exception):
                 self.run_command('seed-legacy', env = env)
+
+    def test_the_importer_guesses_nothing(self):
+        env = {'CI_BRANCHES': 'main', 'CI_PYTHON': '/py', 'CI_WORKERS': 'w1', 'CI_REGRESSION_PROFILE': 'prod',
+               'CI_PROFILE_FILE': '', 'CI_REPO_DIR': '/srv/indianlaw', 'CI_CRON_HOUR': '22', 'CI_CRON_MINUTE': '0',
+               'CI_MAX_RUNS': '8', 'CI_MAX_SHARDS': '32', 'CI_MAX_PARALLEL_SHARDS': '0', 'CI_STEP_TIMEOUT': '7200',
+               'CI_STEP_MAX_TIME': '21600'}
+        for name in ('CI_PYTHON', 'CI_REPO_DIR', 'CI_MAX_RUNS', 'CI_CRON_HOUR'):
+            partial = {k: v for k, v in env.items() if k != name}
+            with mock.patch.dict(os.environ, partial):
+                os.environ.pop(name, None)
+                with self.assertRaises(CommandError) as caught:
+                    self.run_command('seed-legacy', '--dry-run', env = partial)
+            self.assertIn(name, str(caught.exception))
+            self.assertFalse(RepoProfile.objects.exists())
 
 
 class WorkerStatusTest(SettingsTestBase):
@@ -310,6 +329,80 @@ class WorkerStatusTest(SettingsTestBase):
         self.assertIn('worker-stopped', html)
 
 
+class NotificationPopupTest(SettingsTestBase):
+    """Messages are written inside #messages (read without script) and the page loads the script that makes them pop-ups."""
+
+    def test_a_message_is_inside_the_messages_box_and_the_page_loads_the_popup_script(self):
+        reply = self.admin.post('/settings/repos/new', post_data())
+        page = self.admin.get(reply['Location']).content.decode()
+        box = page.split('id="messages"')[1].split('</main>')[0]
+        self.assertIn('Saved eGazette', box)
+        self.assertIn('class="flash ok"', page)
+        self.assertIn('runs/toasts.js', page)
+
+    def test_a_page_without_messages_has_no_messages_box(self):
+        page = self.admin.get('/settings/repos').content.decode()
+        self.assertNotIn('id="messages"', page)
+
+
+class MachineSettingsFileTest(SettingsTestBase):
+    """A file of settings that the suite type writes on the workers: a new one is just created, an existing one is only
+    added to after the administrator agreed to exactly those settings."""
+
+    def post(self, path, contents, **extra):
+        return self.admin.post('/settings/repos/new', post_data(
+            adapter = 'comparison', opt_comparison_env_profile = 'local', opt_comparison_profile_file = path,
+            opt_comparison_profile_contents = contents, opt_comparison_loglevel = 'info', **extra))
+
+    def test_a_new_file_needs_no_question_and_the_page_says_it_will_be_created(self):
+        path = os.path.join(self.tmp.name, 'private', 'egazette.env')
+        reply = self.post(path, 'DATADIR=/data\n')
+        self.assertEqual(reply.status_code, 302)
+        self.assertTrue(RepoProfile.objects.filter(key = 'egazette').exists())
+        self.assertEqual(RepoProfile.objects.get(key = 'egazette').options['profile_contents'], 'DATADIR=/data')
+        text = ' '.join(m.message for m in get_messages(reply.wsgi_request))
+        self.assertIn('does not exist yet', text)
+        self.assertFalse(os.path.exists(path))                 # the website writes nothing: the build that prepares a checkout does
+
+    def test_an_existing_file_is_not_changed_until_the_administrator_agrees(self):
+        path = os.path.join(self.tmp.name, 'egazette.env')
+        with open(path, 'w') as handle:
+            handle.write('KEEP=1\nDATADIR=/old\n')
+        reply = self.post(path, 'DATADIR=/data\nEXTRA=2\n')
+        self.assertEqual(reply.status_code, 200)
+        self.assertFalse(RepoProfile.objects.exists())          # nothing saved yet
+        page = reply.content.decode()
+        self.assertIn('id="machine-change"', page)
+        self.assertIn('already exists', page)
+        self.assertIn('DATADIR', page)
+        self.assertNotIn('/data', page.split('id="machine-change"')[1].split('</section>')[0])    # names only, no values
+        token = reply.context['machine_change']['token']
+        reply = self.post(path, 'DATADIR=/data\nEXTRA=2\n', confirm_machine_file = token)
+        self.assertEqual(reply.status_code, 302)
+        self.assertTrue(RepoProfile.objects.filter(key = 'egazette').exists())
+
+    def test_an_agreement_does_not_carry_over_to_other_settings(self):
+        path = os.path.join(self.tmp.name, 'egazette.env')
+        with open(path, 'w') as handle:
+            handle.write('DATADIR=/old\n')
+        token = self.post(path, 'DATADIR=/one\n').context['machine_change']['token']
+        reply = self.post(path, 'DATADIR=/two\nOTHER=1\n', confirm_machine_file = token)
+        self.assertEqual(reply.status_code, 200)
+        self.assertFalse(RepoProfile.objects.exists())
+
+    def test_a_file_that_already_has_the_settings_needs_no_question(self):
+        path = os.path.join(self.tmp.name, 'egazette.env')
+        with open(path, 'w') as handle:
+            handle.write('DATADIR=/data\n')
+        self.assertEqual(self.post(path, 'DATADIR=/data\n').status_code, 302)
+
+    def test_settings_without_a_file_path_are_refused(self):
+        reply = self.post('', 'DATADIR=/data\n')
+        self.assertEqual(reply.status_code, 200)
+        self.assertIn('path of the file', reply.content.decode())
+        self.assertFalse(RepoProfile.objects.exists())
+
+
 class AutoCreateWorkersTest(SettingsTestBase):
     """Saving a repository makes its worker folders on this machine."""
 
@@ -345,7 +438,7 @@ class AutoCreateWorkersTest(SettingsTestBase):
         run = mock.patch('ciweb.repos.workerctl.subprocess.run', side_effect = fake_run)
         run.start()
         self.addCleanup(run.stop)
-        env = mock.patch.dict(os.environ, {'BUILDBOT_WORKER_PASSWORD': 'pw'})
+        env = mock.patch.dict(os.environ, {'BUILDBOT_WORKER_PASSWORD': 'pw', 'CI_WORKER_ADMIN': 'CI admin', 'CI_WORKER_MASTER': 'localhost:9989'})
         env.start()
         self.addCleanup(env.stop)
 
@@ -543,10 +636,12 @@ class AutoCreateWorkersTest(SettingsTestBase):
 
 
 class WorkerButtonTest(SettingsTestBase):
-    """The button on the Workers card, for a repository that already exists."""
+    """The button on the Workers card, for a repository that already exists. What it says and does follows the two switches
+    CI_AUTO_CREATE_WORKERS and CI_AUTO_START_WORKERS, exactly as saving a repository does."""
 
     def setUp(self):
         super().setUp()
+        self.switches(True, True)
         self.profile = make_repo('egazette', worker_names = 'eg-1,eg-2')
         self.running = set()
         self.calls = []
@@ -571,14 +666,58 @@ class WorkerButtonTest(SettingsTestBase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def switches(self, create, start):
+        patch = override_settings(AUTO_CREATE_WORKERS = create, AUTO_START_WORKERS = start)
+        patch.enable()
+        self.addCleanup(patch.disable)
+
     def press(self, client = None):
         return (client or self.admin).post('/settings/repos/egazette/workers')
 
-    def test_it_creates_and_starts_even_when_the_automatic_switches_are_off(self):
+    def test_with_both_switches_on_it_creates_and_starts(self):
         page = self.admin.get(self.press()['Location']).content.decode()
         self.assertIn('Created the worker folders eg-1, eg-2', page)
         self.assertIn('Started the workers eg-1, eg-2', page)
         self.assertEqual(sorted(self.calls), [('eg-1', 'start'), ('eg-2', 'start')])
+
+    def test_the_button_says_what_the_switches_allow(self):
+        for create, start, label in ((True, True, 'Create and start workers'), (True, False, 'Create workers'),
+                                     (False, True, 'Start workers')):
+            self.switches(create, start)
+            html = self.admin.get('/settings/repos/egazette').content.decode()
+            buttons = re.findall(r'<button type="submit" class="btn primary">([^<]*)</button></form>', html)
+            self.assertIn(label, buttons, (create, start))
+            for other in ('Create and start workers', 'Create workers', 'Start workers'):
+                if other != label:
+                    self.assertNotIn(other, buttons, (create, start, other))
+
+    def test_with_both_switches_off_there_is_no_button_and_pressing_it_only_says_what_to_run(self):
+        self.switches(False, False)
+        html = self.admin.get('/settings/repos/egazette').content.decode()
+        self.assertNotIn('action="/settings/repos/egazette/workers"', html)
+        self.assertIn('Please create your own workers', html)             # in place of the button, with the real repository name
+        self.assertIn('bin/create-workers egazette</span>, then <span class="mono">bin/workers start egazette', html)
+        self.assertNotIn('bin/workers start KEY', html)
+        page = self.admin.get(self.press()['Location']).content.decode()
+        self.assertIn('bin/create-workers egazette, then bin/workers start egazette', page)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, 'workers', 'eg-1')))
+
+    def test_when_only_creating_is_on_it_creates_and_says_the_workers_are_not_started(self):
+        self.switches(True, False)
+        page = self.admin.get(self.press()['Location']).content.decode()
+        self.assertIn('Created the worker folders eg-1, eg-2', page)
+        self.assertIn('not started', page)
+        self.assertEqual(self.calls, [])
+
+    def test_when_only_starting_is_on_it_starts_workers_that_have_a_folder_and_creates_nothing(self):
+        self.switches(False, True)
+        os.makedirs(os.path.join(self.tmp.name, 'workers', 'eg-1'))
+        open(os.path.join(self.tmp.name, 'workers', 'eg-1', 'buildbot.tac'), 'w').write("workername = 'eg-1'\n")
+        page = self.admin.get(self.press()['Location']).content.decode()
+        self.assertNotIn('Created the worker folders', page)
+        self.assertEqual(self.calls, [('eg-1', 'start')])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, 'workers', 'eg-2')))
 
     def test_pressing_it_twice_does_nothing_the_second_time(self):
         self.press()

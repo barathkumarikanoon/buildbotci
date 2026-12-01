@@ -10,15 +10,16 @@
 # stop and restart also remove every build checkout once the master has stopped: no build can go on without it, and
 # no build step is left to remove its own checkout (bin/clean-worktrees --all, see there).
 #
-# The master folder is $CI_MASTER_DIR (default $CI_UI_VENV/master = ~/.buildbotci/master). Without sudo rights over systemd
+# The master folder is $CI_MASTER_DIR (a required setting). Without sudo rights over systemd
 # the commands that need it print the line to run. When the unit buildbot-master.service is installed (deploy/systemd/), the
 # master is controlled through systemd; --direct uses the buildbot command on the folder instead, --systemd forces systemd.
 # Changes to the rest of hub/ (repos.py, adapters/, buildbot/repo_config.py) need only "bin/master reconfig", no copy.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-venv="${CI_UI_VENV:-$HOME/.buildbotci}"
-set -a; . "${CI_ENV:-$HOME/bb-master.env}"; set +a
-master="${CI_MASTER_DIR:-$venv/master}"
+. "$(dirname "${BASH_SOURCE[0]}")/_settings.sh"
+ci_load
+venv="$(ci_value CI_UI_VENV)"
+master="$(ci_value CI_MASTER_DIR)"
 bb="$venv/bin/buildbot"
 mode=auto
 args=()
@@ -32,7 +33,7 @@ case "$action" in
 esac
 
 
-[ -d "$master" ] || { echo "No master folder at $master. Create it first (README: buildbot create-master), or set CI_MASTER_DIR." >&2; exit 1; }
+[ -d "$master" ] || { echo "No master folder at $master. Create it first (README: buildbot create-master), or correct CI_MASTER_DIR." >&2; exit 1; }
 
 use_systemd=0
 if [ "$mode" = systemd ] || { [ "$mode" = auto ] && systemctl cat buildbot-master.service >/dev/null 2>&1; }; then use_systemd=1; fi

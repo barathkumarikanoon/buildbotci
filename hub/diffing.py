@@ -30,7 +30,7 @@ GIT_DIFF_TIMEOUT = 600
 def histogram_diff(expected_path, actual_path, labels, cwd):
     """Unified diff of two files made by `git diff --histogram`, with the same two header lines as
     `diff -u --label`. Returns None when git cannot make it, so the caller keeps the diff it already has."""
-    env = {'PATH': os.environ.get('PATH', os.defpath), 'LC_ALL': 'C', 'GIT_CONFIG_NOSYSTEM': '1',
+    env = {'PATH': os.environ['PATH'], 'LC_ALL': 'C', 'GIT_CONFIG_NOSYSTEM': '1',
            'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_PAGER': 'cat', 'HOME': os.path.expanduser('~')}
     expected_path = os.path.abspath(expected_path)
     actual_path   = os.path.abspath(actual_path)

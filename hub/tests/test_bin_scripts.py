@@ -29,7 +29,8 @@ class BinScriptsTest(unittest.TestCase):
         open(self.env_file, 'w').close()
         self.log = os.path.join(self.tmp.name, 'calls.log')
         self.env = dict(os.environ, CI_UI_VENV = self.venv, CI_ENV = self.env_file, STUB_LOG = self.log, HOME = self.tmp.name,
-                        CI_UI_PID_FILE = os.path.join(self.tmp.name, 'ui.pid'))
+                        CI_UI_PID_FILE = os.path.join(self.tmp.name, 'ui.pid'),
+                        CI_MASTER_DIR = os.path.join(self.venv, 'master'), CI_UI_BIND = '127.0.0.1:8020', CI_UI_WORKERS = '2')
 
     def calls(self):
         try:
@@ -95,6 +96,18 @@ class BinScriptsTest(unittest.TestCase):
                        stdout = subprocess.PIPE, stderr = subprocess.PIPE)
         with open(target) as handle:
             self.assertEqual(handle.read(), '# mine\n')
+
+    def test_every_script_refuses_to_start_without_ci_env(self):
+        """There is no default settings file: a script without CI_ENV stops and says so, before it does anything."""
+        env = {k: v for k, v in self.env.items() if k != 'CI_ENV'}
+        for script, args in (('master', ['status']), ('workers', ['status']), ('create-workers', []), ('delete-workers', []),
+                             ('clean-worktrees', ['--dry-run']), ('prune-runs', ['--days', '1']), ('clear-queue', []),
+                             ('run-ui', []), ('apply-update', [])):
+            done = subprocess.run([os.path.join(ROOT, 'bin', script), *args], env = env, cwd = ROOT,
+                                  stdout = subprocess.PIPE, stderr = subprocess.PIPE, universal_newlines = True)
+            self.assertNotEqual(done.returncode, 0, script)
+            self.assertIn('CI_ENV is not set', done.stderr, script)
+        self.assertEqual(self.calls(), '')
 
 
 if __name__ == '__main__':

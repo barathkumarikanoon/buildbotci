@@ -28,6 +28,7 @@ class UnitTest(unittest.TestCase):
     def test_master_and_web_ui_name_the_same_settings_file(self):
         master, web = unit('buildbot-master.service'), unit('ci-ui.service')
         self.assertEqual(setting(master, 'EnvironmentFile'), ['/home/sushant/bb-master.env'])
+        self.assertIn('CI_ENV=/home/sushant/bb-master.env', setting(master, 'Environment'))   # wait-for-db and clean-worktrees need the name
         self.assertIn('CI_ENV=/home/sushant/bb-master.env', setting(web, 'Environment'))
         self.assertEqual(setting(master, 'AssertPathExists'), setting(web, 'AssertPathExists'))
         self.assertNotIn('bb-master.env', unit('buildbot-worker@.service').replace('do NOT load bb-master.env', ''))

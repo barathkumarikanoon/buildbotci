@@ -10,7 +10,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from hub import repos as hub_repos
 from ciweb.accounts.views import staff_required
-from ciweb.repos import decommission, health, probe, publish, workerctl, workerplan
+from ciweb.repos import decommission, fileplan, health, probe, publish, workerctl, workerplan
 from ciweb.runs import buildbot_client
 from ciweb.repos.forms import BranchForm, BranchFormSet, RepoProfileForm, error_summary
 from ciweb.repos.models import Branch, RepoProfile
@@ -49,6 +49,7 @@ def repo_edit(request, key = None):
     creating = not profile.pk
     old_workers = profile.worker_list() if profile.pk else []        # before the form changes the object
     worker_change = None
+    machine_change = None
     if request.method == 'POST':
         form    = RepoProfileForm(request.POST, instance = profile)
         formset = BranchFormSet(request.POST, instance = profile, prefix = 'branch')
@@ -57,10 +58,16 @@ def repo_edit(request, key = None):
             # confirmation of exactly this change (it is a token of the old and the new list, not a plain "yes").
             change = None if creating else workerplan.describe(profile.key, old_workers, form.instance.worker_list(),
                                                                form.instance.enabled, worker_states())
+            machine = fileplan.describe(form.instance.adapter, form.instance.options)     # a settings file the suite type writes
+            workers_pending = bool(change) and request.POST.get('confirm_workers') != change['token']
+            file_pending = bool(machine and machine['needs_confirm']) and request.POST.get('confirm_machine_file') != machine['token']
             if change and change['blockers']:
                 messages.error(request, workerplan.blocked_text(change))
-            elif change and request.POST.get('confirm_workers') != change['token']:
-                worker_change = change
+            elif machine and machine['problem']:
+                messages.error(request, machine['problem'])
+            elif workers_pending or file_pending:
+                worker_change  = change if workers_pending else None
+                machine_change = machine if file_pending else None
             else:
                 with transaction.atomic():
                     saved = form.save()
@@ -74,6 +81,8 @@ def repo_edit(request, key = None):
                 if creating:
                     decommission.forget_erase_requests(saved.to_config())
                 messages.success(request, 'Saved %s. Buildbot picks the change up within a few seconds.' % saved.name)
+                if machine:
+                    messages.info(request, machine['note'])
                 if saved.enabled:
                     for level, text in workerctl.create_and_start(saved):
                         messages.add_message(request, getattr(messages, level.upper()), text)
@@ -97,7 +106,7 @@ def repo_edit(request, key = None):
     return render(request, 'repos/edit.html', {
         'form': form, 'formset': formset, 'profile': profile, 'creating': not profile.pk,
         'sections': form.sections(), 'checks': checks, 'sync_state': state, 'sync_text': state_text,
-        'missing_workers': missing, 'worker_rows': worker_rows, 'worker_change': worker_change,
+        'worker_button': workerctl.button(), 'missing_workers': missing, 'worker_rows': worker_rows, 'worker_change': worker_change, 'machine_change': machine_change,
         'error_summary': error_summary(form, formset) if request.method == 'POST' else [],
         'reopened': request.method == 'POST',          # the form comes back after a POST that was not saved: what it shows is unsaved
         'workers_to_fix': any(r['state'] in ('stopped', 'not_created') for r in worker_rows),
@@ -120,7 +129,10 @@ def repo_workers(request, key):
     if not profile.enabled:
         messages.warning(request, '%s is disabled. Enable it first.' % profile.name)
         return redirect('repo_edit', key = key)
-    notes = workerctl.create_and_start(profile, explicit = True)
+    if not workerctl.button()['label']:
+        messages.info(request, workerctl.by_hand(profile))
+        return redirect('repo_edit', key = key)
+    notes = workerctl.create_and_start(profile)
     for level, text in notes:
         messages.add_message(request, getattr(messages, level.upper()), text)
     if not notes:

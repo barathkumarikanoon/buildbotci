@@ -11,21 +11,11 @@
 </div>
 
 {% if cards %}
-<section class="health-hero {{ hero.level }}" aria-live="polite">
-  <span class="health-hero-mark" aria-hidden="true"></span>
-  <div class="health-hero-body">
-    <h2>{{ hero.title }}</h2>
-    <p>{{ hero.text }}</p>
-    {% if attention %}<ul class="health-hero-items">{% for item in attention %}<li><a href="{{ item.url }}"><strong>{{ item.title }}</strong><span>{{ item.text }}</span><span class="go" aria-hidden="true">Open →</span></a></li>{% endfor %}</ul>{% endif %}
-  </div>
-</section>
-
 <div class="repo-cards">
   {% for c in cards %}
-  <article class="repo-card {{ c.level }}">
+  <article class="repo-card{% if not c.enabled %} blocked{% endif %}">
     <header>
       <div><h2><a class="stretch" href="{{ c.url }}">{{ c.repo.name }}</a></h2><div class="kind">{{ c.repo.adapter_label }}</div></div>
-      <span class="health {{ c.level }}">{{ c.health }}</span>
     </header>
     <div class="branch-lines">
     {% for line in c.lines %}
@@ -38,8 +28,8 @@
     {% empty %}<div class="muted small">No branch is tested yet.</div>{% endfor %}
     </div>
     <footer>
-      <span class="muted small">{{ c.nightly }}{% if c.activity.text %} · <strong class="live">{{ c.activity.text }}</strong>{% endif %}</span>
-      {% if user.is_authenticated %}<a class="btn sm primary" href="{{ c.new_url }}"><svg class="ico sm"><use href="#i-play"/></svg>Run tests</a>{% endif %}
+      <span class="muted small">{% if c.blocked %}<strong>{{ c.blocked }}</strong>{% elif c.activity.text %}<strong class="live">{{ c.activity.text }}</strong>{% endif %}</span>
+      {% if user.is_authenticated and c.enabled %}<a class="btn sm primary" href="{{ c.new_url }}"><svg class="ico sm"><use href="#i-play"/></svg>Run tests</a>{% endif %}
     </footer>
   </article>
   {% endfor %}

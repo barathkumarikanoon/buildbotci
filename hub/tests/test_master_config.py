@@ -28,6 +28,10 @@ class MasterConfigTest(unittest.TestCase):
     def environment(self):
         return dict(os.environ, BUILDBOT_DB_URL = 'sqlite:///' + os.path.join(self.tmp.name, 'bb.sqlite'),
                     BUILDBOT_WORKER_PASSWORD = 'w', BUILDBOT_ADMIN_PASSWORD = 'a', BUILDBOT_URL = 'http://localhost:8010/',
+                    CI_BUILDBOT_USER = 'web', CI_BUILDBOT_PASSWORD = 'one',
+                    BUILDBOT_WWW_PORT = '8010', BUILDBOT_WORKER_PORT = '9989', BUILDBOT_WWW_INTERFACE = '127.0.0.1',
+                    BUILDBOT_WORKER_INTERFACE = '127.0.0.1', BUILDBOT_ADMIN_USER = 'admin', CI_UI_SITE_NAME = 'Test CI',
+                    CI_UI_URL = 'http://localhost:8020',
                     CI_BUILDBOT_URL = 'http://localhost:8010/', CI_DIR = CI_DIR, CI_RESULTS_DIR = self.results,
                     CI_WORKERS_DIR = os.path.join(self.tmp.name, 'workers'))
 
@@ -35,9 +39,12 @@ class MasterConfigTest(unittest.TestCase):
         repos.save_snapshot(os.path.join(self.results, repos.SNAPSHOT_NAME), list(configs))
         env = dict(os.environ, BUILDBOT_DB_URL = 'sqlite:///' + os.path.join(self.tmp.name, 'bb.sqlite'),
                    BUILDBOT_WORKER_PASSWORD = 'w', BUILDBOT_ADMIN_PASSWORD = 'a', BUILDBOT_URL = 'http://localhost:8010/',
+                    CI_BUILDBOT_USER = 'web', CI_BUILDBOT_PASSWORD = 'one',
+                    BUILDBOT_WWW_PORT = '8010', BUILDBOT_WORKER_PORT = '9989', BUILDBOT_WWW_INTERFACE = '127.0.0.1',
+                    BUILDBOT_WORKER_INTERFACE = '127.0.0.1', BUILDBOT_ADMIN_USER = 'admin', CI_UI_SITE_NAME = 'Test CI',
+                    CI_UI_URL = 'http://localhost:8020',
                    CI_BUILDBOT_URL = 'http://localhost:8010/', CI_DIR = CI_DIR, CI_RESULTS_DIR = self.results,
                    CI_WORKERS_DIR = os.path.join(self.tmp.name, 'workers'))
-        env.pop('CI_PROFILES_FILE', None)
         done = subprocess.run([BUILDBOT, 'checkconfig', self.master], env = env, cwd = self.tmp.name,
                               stdout = subprocess.PIPE, stderr = subprocess.STDOUT)
         return done.returncode, done.stdout.decode()
@@ -56,6 +63,35 @@ class MasterConfigTest(unittest.TestCase):
         done = subprocess.run([sys.executable, '-c', probe], env = self.environment(), cwd = self.tmp.name,
                               stdout = subprocess.PIPE, stderr = subprocess.STDOUT)
         self.assertEqual(done.returncode, 0, done.stdout.decode())
+
+    def test_the_website_account_is_required_and_has_its_own_name_and_password(self):
+        """The website signs in with CI_BUILDBOT_USER and CI_BUILDBOT_PASSWORD; nothing stands in for them, and the
+        account cannot take the administrator's name."""
+        probe = ("ns = {'__file__': 'master.cfg'}\n"
+                 "exec(compile(open('%s').read(), 'master.cfg', 'exec'), ns)\n"
+                 "print(sorted(ns['users'].items()))\n") % os.path.join(self.master, 'master.cfg')
+        repos.save_snapshot(os.path.join(self.results, repos.SNAPSHOT_NAME), [])
+
+        def accounts(**extra):
+            env = self.environment()
+            for name in ('CI_BUILDBOT_USER', 'CI_BUILDBOT_PASSWORD'):
+                env.pop(name, None)
+            env.update(extra)
+            done = subprocess.run([sys.executable, '-c', probe], env = env, cwd = self.tmp.name,
+                                  stdout = subprocess.PIPE, stderr = subprocess.STDOUT)
+            return done.returncode, done.stdout.decode().strip()
+
+        self.assertEqual(accounts(CI_BUILDBOT_USER = 'web', CI_BUILDBOT_PASSWORD = 'one'),
+                         (0, "[('admin', 'a'), ('web', 'one')]"))
+        code, text = accounts(CI_BUILDBOT_USER = 'web')
+        self.assertNotEqual(code, 0)
+        self.assertIn('CI_BUILDBOT_PASSWORD is not set', text)
+        code, text = accounts(CI_BUILDBOT_PASSWORD = 'one')
+        self.assertNotEqual(code, 0)
+        self.assertIn('CI_BUILDBOT_USER is not set', text)
+        code, text = accounts(CI_BUILDBOT_USER = 'admin', CI_BUILDBOT_PASSWORD = 'one')
+        self.assertNotEqual(code, 0)
+        self.assertIn('needs an account of its own', text)
 
     def test_every_branch_gets_its_own_nightly_and_force_scheduler(self):
         config = fixtures.repo_config(self.tmp.name, key = 'egazette', adapter = 'command', options = {'checks': 'a.b | true'},

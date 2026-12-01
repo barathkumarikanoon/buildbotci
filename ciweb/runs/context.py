@@ -19,14 +19,15 @@ def repo_entry(profile, active, current_branch, live = None):
         if run.get('state') not in RUNNING_STATES:
             status = run.get('result') or run.get('state') or ''
             break
-    entry = {'key': profile.key, 'name': profile.name, 'status': status, 'busy': busy['busy'], 'busy_text': busy['text'],
+    entry = {'key': profile.key, 'name': profile.name, 'enabled': profile.enabled, 'status': status, 'busy': busy['busy'], 'busy_text': busy['text'],
              'running': busy['running'], 'active': active,
              'url': reverse('repo_runs', args = [profile.key])}
     if active:
         entry['branches'] = [{'name': b.name, 'current': b.name == current_branch,
                               'url': '%s?branch=%s' % (reverse('repo_runs', args = [profile.key]), b.name)}
                              for b in profile.branch_list()]
-        entry['new_url'] = reverse('new_run', args = [profile.key])
+        if profile.enabled:
+            entry['new_url'] = reverse('new_run', args = [profile.key])
     return entry
 
 
@@ -38,7 +39,7 @@ def site(request):
     branch = request.GET.get('branch') if hasattr(request, 'GET') else None
     try:
         live = activity.buildbot_live()
-        repos = [repo_entry(p, p.key == active, branch, live) for p in RepoProfile.objects.filter(enabled = True).prefetch_related('branches')]
+        repos = [repo_entry(p, p.key == active, branch, live) for p in RepoProfile.objects.all().prefetch_related('branches')]
     except Exception:       # the table does not exist yet (before the first migrate)
         repos = []
     return {'ci_name': settings.SITE_NAME, 'nav_repos': repos,

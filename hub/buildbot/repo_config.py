@@ -25,11 +25,11 @@ RUN_DIR  = util.Interpolate('run-%(prop:buildnumber)s')
 def settings_from_environment(environ, path_setting):
     """The settings every repo shares (they come from the master's settings file)."""
     return SimpleNamespace(
-        ci_runner      = os.path.join(path_setting('CI_DIR', required = True), 'runner.py'),
-        results_dir    = path_setting('CI_RESULTS_DIR', required = True),
+        ci_runner      = os.path.join(path_setting('CI_DIR'), 'runner.py'),
+        results_dir    = path_setting('CI_RESULTS_DIR'),
         profiles_file  = '',
-        ui_url         = environ.get('CI_UI_URL', ''),
-        workers_dir    = path_setting('CI_WORKERS_DIR', required = True),
+        ui_url         = environ['CI_UI_URL'],
+        workers_dir    = path_setting('CI_WORKERS_DIR'),
         internal_url   = environ['CI_BUILDBOT_URL'],
         worker_password = environ['BUILDBOT_WORKER_PASSWORD'],
     )
@@ -43,8 +43,7 @@ def cron_value(text):
 def build_repo(repo, g):
     """(workers, schedulers, builders) of one repo profile. `g` holds the settings every repo shares."""
     adapter = adapter_class(repo.adapter)
-    env = {'CI_RESULTS_DIR': g.results_dir, 'CI_PROFILES_FILE': g.profiles_file, 'CI_UI_URL': g.ui_url,
-           'PYTHONUNBUFFERED': '1'}
+    env = {'CI_RESULTS_DIR': g.results_dir, 'CI_UI_URL': g.ui_url, 'PYTHONUNBUFFERED': '1'}
     checkout = repo.checkout_name
     run_tree = util.Interpolate('run-%%(prop:buildnumber)s/%s' % checkout)
 

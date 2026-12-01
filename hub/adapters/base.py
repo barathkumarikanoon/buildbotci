@@ -109,6 +109,12 @@ class Adapter:
         """True when the module builds need a `prepare` step after the checkout."""
         return False
 
+    @classmethod
+    def file_plan(cls, options):
+        """A file the `prepare` step writes on the worker, worked out without touching it: None, or {'path', 'exists',
+        'changes' (names of the settings it would add or change), 'fingerprint' (names this content), 'problem' (or None)}."""
+        return None
+
     # ---- running (these run in the worker's runner process) --------------------------------------------------
 
     def activate(self):

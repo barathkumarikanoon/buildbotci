@@ -8,7 +8,7 @@
 // move when nothing was typed. A page that comes back from a failed or unconfirmed save (data-unsaved="1") starts as changed,
 // because what it shows is not saved.
 (function (root) {
-  var IGNORED = /(^csrfmiddlewaretoken$)|(^confirm_workers$)|(-(TOTAL|INITIAL|MIN_NUM|MAX_NUM)_FORMS$)/;
+  var IGNORED = /(^csrfmiddlewaretoken$)|(^confirm_workers$)|(^confirm_machine_file$)|(-(TOTAL|INITIAL|MIN_NUM|MAX_NUM)_FORMS$)/;
 
   // entries: [{name, type, value, checked, label}]  ->  {values: {name: value}, labels: {name: label}}
   function normalize(entries) {
@@ -65,7 +65,7 @@
   }
 
   var baseline = read();
-  var startsChanged = form.dataset.unsaved === '1' || !!document.getElementById('worker-change');
+  var startsChanged = form.dataset.unsaved === '1' || !!document.getElementById('worker-change') || !!document.getElementById('machine-change');
   var submitting = false;      // the form is being sent: the page is leaving on purpose
   var leaving = false;         // "Discard changes" was chosen
 

@@ -4,6 +4,7 @@ regression framework): every test writes an output file that is compared with a 
 The contract with the repository (its `regressions/regression.py`) is described in CLAUDE.md. The tests run inside the
 runner process, in the Python environment of the repo profile, so this adapter imports the application code itself.
 """
+import hashlib
 import inspect
 import os
 import sys
@@ -11,7 +12,7 @@ import traceback
 
 from hub import diffing, diffparse, dotenv_merge, selection
 from hub.adapters import filematch
-from hub.adapters.base import Adapter, Field, Outcome, PATH, TEXT, Session
+from hub.adapters.base import Adapter, Field, LINES, Outcome, PATH, TEXT, Session
 from hub.store import FAILED, PASSED
 
 CI_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -55,14 +56,49 @@ class OutputComparisonAdapter(Adapter):
                      'Empty means local.'),
         Field('profile_file', 'Machine settings file', PATH, '',
               help = 'Optional, on each worker: a private file with only the settings that differ on that machine, for example '
-                     'DATADIR=/home/you/indianlaw_data. It is merged into .env.<profile> of each checkout; every other setting is kept.',
+                     'DATADIR=/home/you/indianlaw_data. It is merged into .env.<profile> of each checkout; every other setting is kept. '
+                     'Fill in the settings below as well and the file is created from them, or, when it already exists, you are asked '
+                     'before they are added to it.',
               placeholder = '$HOME/.buildbotci/private/indianlaw.env'),
+        Field('profile_contents', 'Settings to save in that file', LINES, '',
+              help = 'Optional, one NAME=value per line. A new file is created with them. In a file that exists, a setting with the '
+                     'same name is changed and the others are added; no other line is touched. Leave it empty to use a file you made yourself.',
+              placeholder = 'DATADIR=/home/you/indianlaw_data'),
         Field('loglevel', 'Log level', TEXT, 'info', help = 'Level of the application logging inside the tests.'),
     )
 
     @classmethod
     def has_prepare(cls, options):
         return bool((options or {}).get('profile_file'))
+
+    @classmethod
+    def check_options(cls, options, problems):
+        found = {}
+        contents = options.get('profile_contents') or ''
+        if contents and not options.get('profile_file'):
+            found['profile_file'] = 'Enter the path of the file the settings are saved in.'
+        bad = dotenv_merge.invalid_lines(contents)
+        if bad:
+            found['profile_contents'] = 'Write each line as NAME=value (check line %s).' % ', '.join(str(n) for n in bad[:5])
+        return found
+
+    @classmethod
+    def file_plan(cls, options):
+        path, contents = (options or {}).get('profile_file'), (options or {}).get('profile_contents')
+        if not path or not contents:
+            return None
+        path = os.path.expanduser(os.path.expandvars(path))
+        plan = {'path': path, 'exists': os.path.isfile(path), 'changes': [], 'problem': None,
+                'fingerprint': hashlib.sha256(contents.encode('utf8')).hexdigest()[:12]}
+        if os.path.exists(path) and not plan['exists']:
+            plan['problem'] = '%s exists but is not a file.' % path
+        elif plan['exists']:
+            try:
+                with open(path, 'r', encoding = 'utf8') as handle:
+                    plan['changes'] = dotenv_merge.merge(handle.read(), contents)[1]
+            except OSError as exc:
+                plan['problem'] = '%s cannot be read: %s.' % (path, exc.strerror or exc)
+        return plan
 
     # ---- the checkout ---------------------------------------------------------------------------------------
 
@@ -76,6 +112,11 @@ class OutputComparisonAdapter(Adapter):
 
     def prepare_checkout(self):
         source = os.path.expanduser(os.path.expandvars(self.options['profile_file']))
+        saved  = ''
+        if self.options['profile_contents']:
+            what, names = dotenv_merge.save(source, self.options['profile_contents'])
+            if what != 'unchanged':
+                saved = '%s %s (%s); ' % (source, what, ', '.join(names))
         if not os.path.isfile(source):
             raise SystemExit('Settings file not found: %s' % source)
         target = os.path.join(self.tree, '.env.%s' % self.options['env_profile'])
@@ -87,7 +128,7 @@ class OutputComparisonAdapter(Adapter):
             merged, applied = dotenv_merge.merge(existing, handle.read())
         with open(target, 'w', encoding = 'utf8') as handle:
             handle.write(merged)
-        return 'settings: %d from %s applied to .env.%s%s' % (
+        return saved + 'settings: %d from %s applied to .env.%s%s' % (
             len(applied), source, self.options['env_profile'], (': ' + ', '.join(applied)) if applied else ' (nothing needed changing)')
 
     def import_regression(self):

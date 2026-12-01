@@ -9,14 +9,14 @@
   </div>
   <div class="actions">
     {% if user.is_staff %}<a class="btn" href="{% url 'repo_edit' repo.key %}">Settings</a>{% endif %}
-    <a class="btn primary big" href="{{ new_url }}"><svg class="ico"><use href="#i-play"/></svg>Run tests{% if branch %} on {{ branch }}{% endif %}</a>
+    {% if repo.enabled %}<a class="btn primary big" href="{{ new_url }}"><svg class="ico"><use href="#i-play"/></svg>Run tests{% if branch %} on {{ branch }}{% endif %}</a>{% endif %}
   </div>
 </div>
 
 {% if alert %}
 <div class="alert {{ alert.level }}" role="alert">
   <div><strong>{{ alert.title }}</strong><p>{{ alert.text }}</p></div>
-  {% if alert.action and repo.enabled %}<form method="post" action="{% url 'repo_workers' repo.key %}" class="inline-form">{% csrf_token %}<button type="submit" class="btn primary">Create and start workers</button></form>{% endif %}
+  {% if alert.action and repo.enabled %}<form method="post" action="{% url 'repo_workers' repo.key %}" class="inline-form">{% csrf_token %}<button type="submit" class="btn primary">{{ alert.label }}</button></form>{% endif %}
 </div>
 {% endif %}
 <dl class="status-strip">
@@ -33,7 +33,7 @@
       {% if t.badge %}<span class="badge {{ t.badge }}">{{ t.badge|label }}</span>{% endif %}
     </div>
     <div class="line"><span class="rev">{{ t.short }}</span><span>{{ t.ago }}</span></div>
-    {% if user.is_authenticated %}<div class="card-acts"><a class="btn sm" href="{{ t.new_url }}"><svg class="ico sm"><use href="#i-play"/></svg>Run tests</a></div>{% endif %}
+    {% if user.is_authenticated and repo.enabled %}<div class="card-acts"><a class="btn sm" href="{{ t.new_url }}"><svg class="ico sm"><use href="#i-play"/></svg>Run tests</a></div>{% endif %}
   </div>
   {% endfor %}
 </div>

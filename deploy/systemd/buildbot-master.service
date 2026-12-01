@@ -25,6 +25,8 @@ Type=simple
 User=sushant
 WorkingDirectory=/home/sushant
 EnvironmentFile=/home/sushant/bb-master.env
+# bin/wait-for-db and bin/clean-worktrees (ExecStopPost) read the settings file by the name CI_ENV gives; there is no default name.
+Environment=CI_ENV=/home/sushant/bb-master.env
 Environment=PYTHONUNBUFFERED=1
 ExecStartPre=/home/sushant/.buildbotci/bin/python /home/sushant/buildbotci/bin/wait-for-db 90
 # --nodaemon keeps the master in the foreground so that systemd supervises it.

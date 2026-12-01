@@ -11,7 +11,7 @@ class Context:
     def __init__(self, args, tree = None):
         path = getattr(args, 'profiles_file', None) or repos.default_snapshot_path()
         if not path:
-            raise SystemExit('Cannot find the repo profiles: set CI_PROFILES_FILE or CI_RESULTS_DIR (or pass --profiles-file)')
+            raise SystemExit('Cannot find the repo profiles: set CI_RESULTS_DIR (or pass --profiles-file)')
         self.args         = args
         self.profiles_file = path
         self.repo         = repos.get_repo(path, args.repo)

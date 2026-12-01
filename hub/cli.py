@@ -11,7 +11,7 @@ from hub.commands import catalog, ops, runs, vcs
 def get_parser():
     parser = argparse.ArgumentParser(description = 'Runner of the CI: runs the tests of a repo profile')
     parser.add_argument('--repo', default = os.environ.get('CI_REPO'), help = 'key of the repo profile (default: CI_REPO)')
-    parser.add_argument('--profiles-file', default = None, help = 'the repo profiles snapshot (default: CI_PROFILES_FILE, else <results folder>/profiles.json)')
+    parser.add_argument('--profiles-file', default = None, help = 'the repo profiles snapshot (default: profiles.json inside the results folder)')
     parser.add_argument('--tree', default = None, help = 'a checkout to work in instead of the configured clone (what a build uses)')
     parser.add_argument('--results-dir', default = os.environ.get('CI_RESULTS_DIR'),
                         required = 'CI_RESULTS_DIR' not in os.environ, help = 'default: CI_RESULTS_DIR')

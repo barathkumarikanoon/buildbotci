@@ -9,7 +9,8 @@
 # systemd instance each:  systemctl enable --now buildbot-worker@<name>
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-venv="${CI_UI_VENV:-$HOME/.buildbotci}"
-set -a; . "${CI_ENV:-$HOME/bb-master.env}"; set +a
+. "$(dirname "${BASH_SOURCE[0]}")/_settings.sh"
+ci_load
+venv="$(ci_value CI_UI_VENV)"
 cd "$here"
 exec "$venv/bin/python" manage.py ci_repos workers --create "$@"

@@ -54,6 +54,14 @@ class EnvFileTest(SimpleTestCase):
     def test_a_missing_file_is_fine(self):
         self.assertEqual(envfile.load('/nonexistent/file.env'), {})
 
+    def test_the_settings_file_has_no_default_name(self):
+        with mock.patch.dict(os.environ, clear = True):
+            with self.assertRaises(envfile.SettingsFileNotNamed) as caught:
+                envfile.load()
+        self.assertIn('CI_ENV is not set', str(caught.exception))
+        with mock.patch.dict(os.environ, {'CI_ENV': '/nonexistent/file.env'}):
+            self.assertEqual(envfile.load(), {})
+
 
 class RunserverTest(SimpleTestCase):
     def test_only_local_addresses_count_as_local(self):
@@ -93,19 +101,45 @@ class RunserverTest(SimpleTestCase):
         self.assertEqual(self.command('0.0.0.0:8020')[0], 'started')
 
 
+# Every setting the website needs; the ones the test varies are changed per call.
+WEBSITE_SETTINGS = dict(
+    CI_UI_SECRET = 'x', CI_UI_DB_URL = 'sqlite://', CI_UI_DB_SCHEMA = '', CI_RESULTS_DIR = '/tmp/results',
+    CI_WORKERS_DIR = '/tmp/workers', CI_BUILDBOT_URL = 'http://127.0.0.1:8010/', CI_BUILDBOT_USER = 'web',
+    CI_BUILDBOT_PASSWORD = 'p', CI_UI_URL = 'http://127.0.0.1:8020', CI_UI_ALLOWED_HOSTS = '', CI_UI_DEBUG = '0',
+    CI_UI_SITE_NAME = 'Test CI', CI_UI_LOG_LEVEL = 'INFO', TZ = 'UTC', CI_UI_SECURE_COOKIES = '0',
+    CI_UI_BEHIND_PROXY = '0', CI_UI_HSTS_SECONDS = '0', CI_UI_SSL_REDIRECT = '0', CI_SMTP_HOST = '', CI_SMTP_PORT = '587',
+    CI_SMTP_USER = '', CI_SMTP_PASSWORD = '', CI_SMTP_FROM = '', CI_SMTP_SECURITY = 'starttls',
+    CI_AUTO_START_WORKERS = '1', CI_AUTO_CREATE_WORKERS = '1')
+
+
 class SettingsTest(SimpleTestCase):
-    def settings_for(self, argv, **extra):
+    def settings_for(self, argv = ('gunicorn',), drop = (), **extra):
         code = ("import sys; sys.argv = %r\nfrom ciweb import settings\n"
-                "print(settings.DEBUG, settings.TESTING, settings.RUNSERVER)" % (argv,))
+                "print(settings.DEBUG, settings.TESTING)" % (list(argv),))
         env = {k: v for k, v in os.environ.items() if not k.startswith(('CI_', 'BUILDBOT_'))}
-        env.update(CI_UI_SECRET = 'x', CI_UI_DB_URL = 'sqlite://', CI_RESULTS_DIR = '/tmp/results', CI_BRANCHES = 'main', CI_ENV = '/nonexistent', PYTHONPATH = os.getcwd(), **extra)
-        done = subprocess.run([sys.executable, '-c', code], env = env, stdout = subprocess.PIPE, stderr = subprocess.PIPE)
+        env.update(WEBSITE_SETTINGS, CI_ENV = '/nonexistent', PYTHONPATH = os.getcwd(), **extra)
+        for name in drop:
+            env.pop(name, None)
+        return subprocess.run([sys.executable, '-c', code], env = env, stdout = subprocess.PIPE, stderr = subprocess.PIPE)
+
+    def values(self, *args, **kwargs):
+        done = self.settings_for(*args, **kwargs)
         self.assertEqual(done.returncode, 0, done.stderr.decode())
         return done.stdout.decode().split()
 
-    def test_debug_is_on_only_for_the_development_server_unless_asked(self):
-        self.assertEqual(self.settings_for(['manage.py', 'runserver']), ['True', 'False', 'True'])
-        self.assertEqual(self.settings_for(['gunicorn']), ['False', 'False', 'False'])
-        self.assertEqual(self.settings_for(['manage.py', 'migrate']), ['False', 'False', 'False'])
-        self.assertEqual(self.settings_for(['manage.py', 'runserver'], CI_UI_DEBUG = '0')[0], 'False')
-        self.assertEqual(self.settings_for(['gunicorn'], CI_UI_DEBUG = '1')[0], 'True')
+    def test_debug_is_set_by_the_settings_file_and_never_by_the_command(self):
+        for argv in (['manage.py', 'runserver'], ['gunicorn'], ['manage.py', 'migrate']):
+            self.assertEqual(self.values(argv, CI_UI_DEBUG = '0'), ['False', 'False'])
+            self.assertEqual(self.values(argv, CI_UI_DEBUG = '1'), ['True', 'False'])
+
+    def test_a_missing_setting_stops_the_website_and_names_the_setting(self):
+        for name in sorted(WEBSITE_SETTINGS):
+            done = self.settings_for(drop = [name])
+            self.assertNotEqual(done.returncode, 0, name)
+            self.assertIn('%s is not set' % name, done.stderr.decode(), name)
+
+    def test_a_setting_that_switches_a_feature_off_may_be_empty_but_not_missing(self):
+        for name in ('CI_UI_ALLOWED_HOSTS', 'CI_UI_DB_SCHEMA', 'CI_SMTP_HOST', 'CI_SMTP_USER', 'CI_SMTP_PASSWORD', 'CI_SMTP_FROM'):
+            self.assertEqual(self.values(**{name: ''}), ['False', 'False'], name)
+        for name in ('CI_UI_URL', 'CI_UI_DEBUG', 'CI_SMTP_PORT', 'TZ'):
+            self.assertNotEqual(self.settings_for(**{name: ''}).returncode, 0, name)
