@@ -1,0 +1,24 @@
+# Removes the checkouts (git worktrees) that builds left behind. Started by ci-clean-worktrees.timer; install both as
+# /etc/systemd/system/ci-clean-worktrees.service and .timer, then:
+#   systemctl daemon-reload && systemctl enable --now ci-clean-worktrees.timer
+# It runs once a day at 18:00 and 5 minutes after boot (see the .timer).
+# Safe while builds run: bin/clean-worktrees asks Buildbot which builds are running and leaves their checkouts alone, and
+# removes nothing when Buildbot cannot be asked. It covers what no build step can: a worker killed with SIGKILL, a lost
+# machine. (A stopped or crashed master is handled right away by ExecStopPost in buildbot-master.service.)
+[Unit]
+Description=CI: remove checkouts left behind by builds
+Documentation=file:///home/sushant/buildbotci/CLAUDE.md
+AssertPathExists=/home/sushant/bb-master.env
+
+[Service]
+Type=oneshot
+User=sushant
+WorkingDirectory=/home/sushant/buildbotci
+Environment=CI_ENV=/home/sushant/bb-master.env
+Environment=CI_UI_VENV=/home/sushant/.buildbotci
+ExecStart=/home/sushant/buildbotci/bin/clean-worktrees
+TimeoutStartSec=300
+SyslogIdentifier=ci-clean-worktrees
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full

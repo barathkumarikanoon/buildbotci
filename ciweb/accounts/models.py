@@ -41,7 +41,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     username       = models.CharField(max_length = 32, unique = True, validators = [USERNAME_VALIDATOR, reserved_name])
     email          = models.EmailField(max_length = 254, unique = True)
     is_active      = models.BooleanField(default = False, help_text = 'May sign in. Untick to disable the account.')
-    approved       = models.BooleanField(default = False, help_text = 'Set when an administrator (or a confirmed email on an allowed domain) let the account in. A not-active account that was approved is a disabled one.')
+    approved       = models.BooleanField(default = False, help_text = 'Set when an administrator let the account in. A not-active account that was approved is a disabled one.')
     is_staff       = models.BooleanField(default = False, help_text = 'May use the /admin/ site.')
     email_verified = models.BooleanField(default = False)
     failed_logins  = models.PositiveIntegerField(default = 0)

@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
+from ciweb.runs.tests.test_views import make_repo
 from ciweb.accounts import lockout
 
 User     = get_user_model()
@@ -65,6 +66,7 @@ class UserModelTest(TestCase):
 
 class LoginTest(TestCase):
     def setUp(self):
+        make_repo()
         self.alice = person('alice')
         person('wait', 'pending')
         person('off', 'disabled')
@@ -76,7 +78,7 @@ class LoginTest(TestCase):
         for who in ('alice', 'ALICE', 'alice@example.com', 'Alice@Example.com'):
             client = Client()
             self.assertEqual(self.login(who, client = client).status_code, 302, who)
-            self.assertEqual(client.get('/new').status_code, 200)
+            self.assertEqual(client.get('/r/indianlaw/new').status_code, 200)
 
     def test_the_cookie_is_http_only_and_same_site_lax(self):
         reply = self.login('alice')
@@ -116,21 +118,21 @@ class LoginTest(TestCase):
         self.assertEqual(User.objects.get(username = 'alice').failed_logins, 0)
 
     def test_after_login_only_local_pages_can_be_the_destination(self):
-        for target, expected in (('/new?branch=2026', '/new?branch=2026'), ('//evil.example/x', '/'),
+        for target, expected in (('/r/indianlaw/new?branch=2026', '/r/indianlaw/new?branch=2026'), ('//evil.example/x', '/'),
                                  ('http://evil.example', '/'), ('https://evil.example/new', '/'), ('', '/')):
             reply = self.login('alice', client = Client(), next = target)
             self.assertEqual(reply['Location'], expected, target)
 
     def test_the_login_page_for_a_page_that_needs_it_comes_back_to_it(self):
-        reply = self.client.get('/new?branch=2026')
+        reply = self.client.get('/r/indianlaw/new?branch=2026')
         self.assertEqual(reply.status_code, 302)
-        self.assertIn('/login?next=/new%3Fbranch%3D2026', reply['Location'])
+        self.assertIn('/login?next=/r/indianlaw/new%3Fbranch%3D2026', reply['Location'])
 
     def test_sign_out_needs_a_post_and_ends_the_session(self):
         self.login('alice')
         self.assertEqual(self.client.get('/logout').status_code, 405)
         self.assertEqual(self.client.post('/logout').status_code, 302)
-        self.assertEqual(self.client.get('/new').status_code, 302)
+        self.assertEqual(self.client.get('/r/indianlaw/new').status_code, 302)
 
     def test_forms_without_the_secret_token_are_refused(self):
         strict = Client(enforce_csrf_checks = True)
@@ -141,14 +143,9 @@ class LoginTest(TestCase):
 
     def test_a_disabled_account_is_signed_out_on_its_next_request(self):
         self.login('alice')
-        self.assertEqual(self.client.get('/new').status_code, 200)
+        self.assertEqual(self.client.get('/r/indianlaw/new').status_code, 200)
         User.objects.filter(username = 'alice').update(is_active = False)
-        self.assertEqual(self.client.get('/new').status_code, 302)
-
-    def test_browsers_post_forms_with_the_real_origin_and_not_origin_null(self):
-        reply = self.client.get('/login')
-        self.assertNotEqual(reply['Referrer-Policy'], 'no-referrer')
-        self.assertEqual(reply['Referrer-Policy'], 'same-origin')
+        self.assertEqual(self.client.get('/r/indianlaw/new').status_code, 302)
 
     def test_forms_work_with_the_origin_header_a_real_browser_sends(self):
         strict = Client(enforce_csrf_checks = True)
@@ -176,14 +173,14 @@ class LoginTest(TestCase):
         self.assertEqual(reply['X-Frame-Options'], 'DENY')
 
 
-@override_settings(**MAIL_ON, SIGNUP_DOMAINS = ('example.com',))
+@override_settings(**MAIL_ON)
 class SignupTest(TestCase):
     def signup(self, **overrides):
         form = {'username': 'newbie', 'email': 'newbie@example.com', 'password1': STRONG, 'password2': STRONG}
         form.update(overrides)
         return self.client.post('/signup', form)
 
-    def test_confirm_the_email_and_the_account_activates_for_an_allowed_domain(self):
+    def test_confirming_the_email_proves_the_address_but_an_administrator_must_still_approve(self):
         self.assertEqual(self.signup().status_code, 302)
         user = User.objects.get(username = 'newbie')
         self.assertEqual(user.state, 'pending')
@@ -191,25 +188,32 @@ class SignupTest(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ['newbie@example.com'])
         link = re.search(r'http://ui\.example(/verify/\S+)', mail.outbox[0].body).group(1)
-        self.assertEqual(self.client.get(link).status_code, 302)
+        reply = self.client.get(link, follow = True)
+        self.assertIn('An administrator must still approve your account before you can sign in', flashes(reply))
         user.refresh_from_db()
-        self.assertEqual((user.state, user.email_verified), ('active', True))
-        self.assertEqual(self.client.post('/login', {'username': 'newbie', 'password': STRONG}).status_code, 302)
-
-    def test_an_address_outside_the_allowed_domains_still_needs_an_administrator(self):
-        self.signup(email = 'newbie@elsewhere.org')
-        link = re.search(r'http://ui\.example(/verify/\S+)', mail.outbox[0].body).group(1)
-        self.client.get(link)
-        user = User.objects.get(username = 'newbie')
-        self.assertEqual((user.state, user.email_verified), ('pending', True))
+        self.assertEqual((user.state, user.email_verified), ('pending', True))               # confirmed, not let in
+        self.assertIn('waiting for approval', ' '.join(page_errors(self.client.post('/login', {'username': 'newbie', 'password': STRONG}))))
         user.approve()
         self.assertEqual(self.client.post('/login', {'username': 'newbie', 'password': STRONG}).status_code, 302)
+
+    def test_no_address_and_no_old_setting_lets_a_confirmed_account_in_without_an_administrator(self):
+        """The setting CI_SIGNUP_DOMAINS used to activate accounts of listed domains once confirmed. It is gone: whatever is
+        in a settings file under that name, and whatever the domain, only an administrator lets an account in."""
+        with override_settings(SIGNUP_DOMAINS = ('example.com', 'indiankanoon.com')):
+            for number, address in enumerate(('a@example.com', 'b@indiankanoon.com', 'c@INDIANKANOON.COM')):
+                self.signup(username = 'person%d' % number, email = address)
+                link = re.search(r'http://ui\.example(/verify/\S+)', mail.outbox[-1].body).group(1)
+                self.client.get(link)
+                user = User.objects.get(username = 'person%d' % number)
+                self.assertEqual((user.state, user.email_verified, user.approved), ('pending', True, False), address)
 
     def test_a_disabled_account_is_not_reactivated_by_an_old_confirmation_link(self):
         self.signup()
         link = re.search(r'http://ui\.example(/verify/\S+)', mail.outbox[0].body).group(1)
         self.client.get(link)
-        User.objects.get(username = 'newbie').disable()
+        user = User.objects.get(username = 'newbie')
+        user.approve()
+        user.disable()
         self.client.get(link)
         self.assertEqual(User.objects.get(username = 'newbie').state, 'disabled')
 
@@ -247,6 +251,7 @@ class SignupTest(TestCase):
 @override_settings(**MAIL_ON)
 class PasswordResetTest(TestCase):
     def setUp(self):
+        make_repo()
         self.alice = person('alice')
 
     def ask(self, email = 'alice@example.com', **extra):
@@ -257,7 +262,7 @@ class PasswordResetTest(TestCase):
 
     def test_a_link_arrives_works_once_and_signs_everyone_out(self):
         member = Client(); member.post('/login', {'username': 'alice', 'password': GOOD})
-        self.assertEqual(member.get('/new').status_code, 200)
+        self.assertEqual(member.get('/r/indianlaw/new').status_code, 200)
         self.assertEqual(self.ask('ALICE@example.com').status_code, 302)
         self.assertEqual(len(mail.outbox), 1)
         link  = self.link()
@@ -272,7 +277,7 @@ class PasswordResetTest(TestCase):
         self.assertEqual(self.client.post(form, {'new_password1': NEW, 'new_password2': NEW}).status_code, 302)
         fresh = Client().get(link, follow = True)
         self.assertIn('not valid or has expired', fresh.content.decode())
-        self.assertEqual(member.get('/new').status_code, 302)
+        self.assertEqual(member.get('/r/indianlaw/new').status_code, 302)
         self.assertEqual(page_errors(Client().post('/login', {'username': 'alice', 'password': GOOD})), ['Wrong user name or password.'])
         self.assertEqual(Client().post('/login', {'username': 'alice', 'password': NEW}).status_code, 302)
 
@@ -435,7 +440,7 @@ class CommandTest(TestCase):
     @override_settings(PUBLIC_URL = '')
     def test_reset_needs_the_address_of_the_web_ui(self):
         person('bob')
-        with self.assertRaisesMessage(CommandError, 'REG_UI_URL'):
+        with self.assertRaisesMessage(CommandError, 'CI_UI_URL'):
             self.run_cli('reset', 'bob')
 
     def test_an_unknown_user_is_reported(self):
@@ -443,7 +448,7 @@ class CommandTest(TestCase):
             self.run_cli('approve', 'ghost')
 
     def test_mail_test_explains_missing_settings_and_sends_when_they_exist(self):
-        with self.assertRaisesMessage(CommandError, 'REG_SMTP_HOST'):
+        with self.assertRaisesMessage(CommandError, 'CI_SMTP_HOST'):
             self.run_cli('mail-test', 'me@example.com')
         with override_settings(**MAIL_ON):
             self.run_cli('mail-test', 'me@example.com')

@@ -11,42 +11,35 @@ from ciweb.db import database_from_url
 
 BASE_DIR  = Path(__file__).resolve().parent.parent
 TESTING   = 'test' in sys.argv[1:2] or os.environ.get('CIWEB_TESTING') == '1'
-RUNSERVER = 'runserver' in sys.argv[1:2]
 if not TESTING:
     envfile.load()
 
 
-def env(name, default = ''):
-    return os.environ.get(name, default)
-
-
-def required(name, test_value = ''):
-    """A setting that has no default: the site refuses to start without it (the unit tests get a fixed value)."""
+def required(name, test_value = '', may_be_empty = False):
+    """A setting that has no default: the site refuses to start without it (the unit tests get a fixed value).
+    `may_be_empty`: the line has to be in the settings file, but its value may be empty (a feature that is off)."""
     value = os.environ.get(name)
-    if value:
+    if value or (may_be_empty and value is not None):
         return value
     if TESTING:
         return test_value
-    raise ImproperlyConfigured('%s is not set. Put it in the settings file (~/bb-master.env).' % name)
+    raise ImproperlyConfigured('%s is not set. Put it in the settings file (the one CI_ENV names).' % name)
 
 
-SECRET_KEY = env('REG_UI_SECRET')
-if not SECRET_KEY:
-    if not TESTING:
-        raise ImproperlyConfigured('REG_UI_SECRET must be set to a long random value (it signs the login cookies)')
-    SECRET_KEY = 'test-only-secret-key-that-is-never-used-in-production'
+SECRET_KEY = required('CI_UI_SECRET', 'test-only-secret-key-that-is-never-used-in-production')   # a long random value: it signs the login cookies
 
-DEBUG      = env('REG_UI_DEBUG', '1' if RUNSERVER else '0') == '1'
-PUBLIC_URL = env('REG_UI_URL')
+DEBUG      = required('CI_UI_DEBUG', '0') == '1'
+PUBLIC_URL = required('CI_UI_URL')
 _public    = urlsplit(PUBLIC_URL)
 
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]'] + ([_public.hostname] if _public.hostname else []) \
-    + [h.strip() for h in env('REG_UI_ALLOWED_HOSTS').split(',') if h.strip()]
+    + [h.strip() for h in required('CI_UI_ALLOWED_HOSTS', may_be_empty = True).split(',') if h.strip()]
 CSRF_TRUSTED_ORIGINS = ['%s://%s' % (_public.scheme, _public.netloc)] if _public.scheme and _public.netloc else []
 
 INSTALLED_APPS = [
     'ciweb',
     'ciweb.accounts',
+    'ciweb.repos',
     'ciweb.runs',
     'django.contrib.admin',
     'django.contrib.auth',
@@ -79,13 +72,15 @@ TEMPLATES = [{
         'django.contrib.auth.context_processors.auth',
         'django.contrib.messages.context_processors.messages',
         'ciweb.accounts.context.pending',
+        'ciweb.runs.context.site',
     ]},
 }]
 
-DB_URL = env('REG_UI_DB_URL') or env('BUILDBOT_DB_URL') or ('sqlite://' if TESTING else '')
-_default_db = database_from_url(DB_URL, env('REG_UI_DB_SCHEMA'))
+DB_URL = required('CI_UI_DB_URL', 'sqlite://')
+DB_SCHEMA = required('CI_UI_DB_SCHEMA', may_be_empty = True)     # empty: the database's own default schema
+_default_db = database_from_url(DB_URL, DB_SCHEMA)
 if _default_db is None:
-    raise ImproperlyConfigured('Set REG_UI_DB_URL (or BUILDBOT_DB_URL) to the database that holds the accounts')
+    raise ImproperlyConfigured('CI_UI_DB_URL is not an address of a database that the website can use')
 if not TESTING:
     _default_db.setdefault('CONN_MAX_AGE', 60)
     _default_db.setdefault('CONN_HEALTH_CHECKS', True)
@@ -112,7 +107,7 @@ LOGIN_REDIRECT_URL  = '/'
 LOGOUT_REDIRECT_URL = '/'
 PASSWORD_RESET_TIMEOUT = 3600
 
-_secure_cookies = env('REG_UI_SECURE_COOKIES') == '1'
+_secure_cookies = required('CI_UI_SECURE_COOKIES', '0') == '1'
 SESSION_COOKIE_AGE      = 12 * 3600
 SESSION_COOKIE_SECURE   = _secure_cookies
 SESSION_COOKIE_HTTPONLY = True
@@ -121,23 +116,28 @@ CSRF_COOKIE_SECURE      = _secure_cookies
 CSRF_COOKIE_SAMESITE    = 'Lax'
 SECURE_REFERRER_POLICY  = 'same-origin'
 SECURE_CONTENT_TYPE_NOSNIFF = True
-if env('REG_UI_BEHIND_PROXY') == '1':
+if required('CI_UI_BEHIND_PROXY', '0') == '1':
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-SECURE_HSTS_SECONDS = int(env('REG_UI_HSTS_SECONDS', '0'))
-SECURE_SSL_REDIRECT = env('REG_UI_SSL_REDIRECT') == '1'
+SECURE_HSTS_SECONDS = int(required('CI_UI_HSTS_SECONDS', '0'))
+SECURE_SSL_REDIRECT = required('CI_UI_SSL_REDIRECT', '0') == '1'
 X_FRAME_OPTIONS = 'DENY'
 
 USE_TZ    = True
-TIME_ZONE = env('TZ', 'UTC')
+TIME_ZONE = required('TZ', 'UTC')
 USE_I18N  = False
 
 STATIC_URL  = '/static/'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    # every static address carries the time of the last change, so a changed style sheet or script is fetched again
+    'staticfiles': {'BACKEND': 'ciweb.staticstorage.VersionedStaticFilesStorage'},
+}
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 # Serve the collected files (python manage.py collectstatic, done by bin/run-ui). While developing, or when that folder
 # does not exist, read the files from the apps instead so that the pages never lose their style sheet.
 WHITENOISE_USE_FINDERS = DEBUG or not STATIC_ROOT.exists()
 
-LOG_LEVEL = env('REG_UI_LOG_LEVEL', 'INFO').upper()
+LOG_LEVEL = required('CI_UI_LOG_LEVEL', 'INFO').upper()
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -155,24 +155,28 @@ CSRF_FAILURE_VIEW = 'ciweb.runs.views.csrf_failed'
 
 MESSAGE_TAGS = {message_levels.SUCCESS: 'ok'}
 
-EMAIL_HOST          = env('REG_SMTP_HOST')
-EMAIL_PORT          = int(env('REG_SMTP_PORT', '587'))
-EMAIL_HOST_USER     = env('REG_SMTP_USER')
-EMAIL_HOST_PASSWORD = env('REG_SMTP_PASSWORD')
-_security           = env('REG_SMTP_SECURITY', 'starttls').lower()
+# Outgoing email: the lines must be in the settings file; with an empty host or sender nothing is emailed.
+EMAIL_HOST          = required('CI_SMTP_HOST', may_be_empty = True)
+EMAIL_PORT          = int(required('CI_SMTP_PORT', '587'))
+EMAIL_HOST_USER     = required('CI_SMTP_USER', may_be_empty = True)
+EMAIL_HOST_PASSWORD = required('CI_SMTP_PASSWORD', may_be_empty = True)
+_security           = required('CI_SMTP_SECURITY', 'starttls').lower()
 EMAIL_USE_TLS       = _security == 'starttls'
 EMAIL_USE_SSL       = _security == 'ssl'
 EMAIL_TIMEOUT       = 20
-DEFAULT_FROM_EMAIL  = env('REG_SMTP_FROM')
+DEFAULT_FROM_EMAIL  = required('CI_SMTP_FROM', may_be_empty = True)
 MAIL_CONFIGURED     = bool(EMAIL_HOST and DEFAULT_FROM_EMAIL and PUBLIC_URL)
 EMAIL_BACKEND       = 'django.core.mail.backends.smtp.EmailBackend' if MAIL_CONFIGURED else 'django.core.mail.backends.dummy.EmailBackend'
 
-RESULTS_DIR       = os.path.expanduser(os.path.expandvars(required('REG_RESULTS_DIR', '~/regression-results')))
-BUILDBOT_URL      = env('REG_BUILDBOT_URL')
-BUILDBOT_USER     = env('REG_BUILDBOT_USER')
-BUILDBOT_PASS     = env('REG_BUILDBOT_PASSWORD') or env('BUILDBOT_UI_PASSWORD')   # the same account as the master's regression-ui login
-FORCE_SCHEDULER   = env('REG_BUILDBOT_FORCE_SCHEDULER', 'force-regression')
-CATALOG_SCHEDULER = env('REG_BUILDBOT_CATALOG_SCHEDULER', 'force-catalog')
-BRANCHES          = tuple(b.strip() for b in required('REG_BRANCHES', 'main,2026').split(',') if b.strip())
-SIGNUP_DOMAINS    = tuple(d.strip().lower() for d in env('REG_SIGNUP_DOMAINS').split(',') if d.strip())
+SITE_NAME         = required('CI_UI_SITE_NAME', 'Indian Kanoon CI')
+RESULTS_DIR       = os.path.expanduser(os.path.expandvars(required('CI_RESULTS_DIR', '~/ci-results')))
+# The repo profiles are written here for the Buildbot master and the runners (hub/repos.py): always `profiles.json` inside
+# CI_RESULTS_DIR. The unit tests do not write it.
+PROFILES_FILE     = '' if TESTING else os.path.join(RESULTS_DIR, 'profiles.json')
+WORKERS_DIR       = os.path.expanduser(os.path.expandvars(required('CI_WORKERS_DIR')))
+AUTO_START_WORKERS = required('CI_AUTO_START_WORKERS', '1') != '0'        # start a repository's workers on this machine when it is saved, or when a person presses the button
+AUTO_CREATE_WORKERS = required('CI_AUTO_CREATE_WORKERS', '1') != '0'      # make a repository's worker folders on this machine when it is saved
+BUILDBOT_URL      = required('CI_BUILDBOT_URL')
+BUILDBOT_USER     = required('CI_BUILDBOT_USER')
+BUILDBOT_PASS     = required('CI_BUILDBOT_PASSWORD')     # the password of the same account the master creates from them
 AUTO_NAME         = 'Auto'

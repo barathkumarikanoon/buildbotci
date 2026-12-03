@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import Client, TestCase, override_settings
 
+from ciweb.runs.tests.test_views import make_repo
 from ciweb.accounts.tests.test_accounts import GOOD, MAIL_ON, STRONG, person
 
 User = get_user_model()
@@ -15,6 +16,9 @@ def boss(name = 'boss', **extra):
 
 
 class HeaderTest(TestCase):
+    def setUp(self):
+        make_repo()
+
     def test_anonymous_visitors_see_sign_in_and_create_account(self):
         html = self.client.get('/').content.decode()
         self.assertIn('Sign in', html)
@@ -23,13 +27,22 @@ class HeaderTest(TestCase):
 
     def test_signed_in_people_see_who_they_are_and_a_clear_sign_out_button(self):
         self.client.force_login(person('alice'))
-        for path in ('/', '/new', '/account'):
+        for path in ('/', '/r/indianlaw/new', '/account'):
             html = self.client.get(path).content.decode()
             self.assertIn('class="signout"', html, path)
             self.assertIn('Sign out', html, path)
             self.assertIn('class="me"', html, path)
             self.assertIn('>A</span>', html, path)
             self.assertNotIn('People', html, path)
+
+    def test_only_administrators_are_labelled_under_their_name(self):
+        self.client.force_login(boss('chief'))
+        self.assertIn('<span class="me-name">chief<small>Administrator</small></span>', self.client.get('/').content.decode())
+        self.client.force_login(person('alice'))
+        html = self.client.get('/').content.decode()
+        self.assertIn('<span class="me-name">alice</span>', html)               # a name and nothing under it
+        self.assertNotIn('Developer', html)
+        self.assertNotIn('Administrator', html)
 
     def test_the_sign_out_button_really_signs_you_out(self):
         self.client.force_login(person('alice'))
@@ -59,6 +72,7 @@ class HeaderTest(TestCase):
 
 class PeoplePageTest(TestCase):
     def setUp(self):
+        make_repo()
         self.boss = boss()
         self.client.force_login(self.boss)
 
@@ -117,10 +131,10 @@ class PeoplePageTest(TestCase):
     def test_disabling_signs_the_person_out_and_enabling_brings_them_back(self):
         alice = person('alice')
         member = Client(); member.force_login(alice)
-        self.assertEqual(member.get('/new').status_code, 200)
+        self.assertEqual(member.get('/r/indianlaw/new').status_code, 200)
         self.act(alice, 'disable')
         self.assertEqual(User.objects.get(pk = alice.pk).state, 'disabled')
-        self.assertEqual(member.get('/new').status_code, 302)
+        self.assertEqual(member.get('/r/indianlaw/new').status_code, 302)
         self.act(alice, 'approve')
         self.assertEqual(User.objects.get(pk = alice.pk).state, 'active')
 
@@ -146,7 +160,7 @@ class PeoplePageTest(TestCase):
         self.assertEqual(self.client.post('/people/9999/approve').status_code, 302)
 
 
-@override_settings(**MAIL_ON, SIGNUP_DOMAINS = ())
+@override_settings(**MAIL_ON)
 class NotificationTest(TestCase):
     def signup(self):
         return Client().post('/signup', {'username': 'newbie', 'email': 'newbie@example.com', 'password1': STRONG, 'password2': STRONG})

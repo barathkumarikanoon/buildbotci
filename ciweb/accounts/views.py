@@ -21,16 +21,12 @@ NO_MAIL = ('Password reset by email is not set up here. Ask an administrator for
            '(python manage.py ci_users reset YOUR_NAME).')
 
 
-def email_domain(email):
-    return email.rsplit('@', 1)[-1].lower()
-
-
 def send_verification(user):
     token = signing.dumps({'u': user.pk}, salt = VERIFY_SALT)
     body  = render_to_string('accounts/verify_email.txt', {
         'user': user, 'hours': VERIFY_HOURS, 'link': public_link(reverse('verify', args = [token]))})
     try:
-        send_mail('Confirm your email for IK Regressions', body, None, [user.email])
+        send_mail('Confirm your email for %s' % settings.SITE_NAME, body, None, [user.email])
     except OSError:
         return False
     return True
@@ -44,7 +40,7 @@ def signup(request):
         if settings.MAIL_CONFIGURED:
             send_verification(user)
             messages.info(request, 'Account created. Check your email and open the link to confirm your address. '
-                                   'An administrator may still need to approve the account.')
+                                   'An administrator must approve the account before you can sign in.')
         else:
             messages.info(request, 'Account created. An administrator must approve it before you can sign in.')
         return redirect('login')
@@ -58,16 +54,11 @@ def verify(request, token):
     except (signing.BadSignature, get_user_model().DoesNotExist, KeyError):
         messages.error(request, 'That confirmation link is not valid or has expired.')
         return redirect('login')
+    # Confirming the address proves it is theirs; it never lets the account in. Only an administrator approves (whatever the
+    # address), so a confirmed email, a disabled account and a waiting one all stay exactly as they were.
     user.email_verified = True
-    activate = not user.is_active and not user.approved and email_domain(user.email) in settings.SIGNUP_DOMAINS
-    if activate:
-        user.is_active = True
-        user.approved  = True
-    user.save(update_fields = ['email_verified', 'is_active', 'approved'])
-    if activate:
-        messages.info(request, 'Your email is confirmed and your account is active. You can sign in now.')
-    else:
-        messages.info(request, 'Your email is confirmed. An administrator must still approve your account.')
+    user.save(update_fields = ['email_verified'])
+    messages.info(request, 'Your email is confirmed. An administrator must still approve your account before you can sign in.')
     return redirect('login')
 
 
