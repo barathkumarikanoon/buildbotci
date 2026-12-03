@@ -117,6 +117,39 @@ class MasterConfigTest(unittest.TestCase):
             self.assertEqual(found['force-egazette-' + branch], 'ForceScheduler')
         self.assertNotIn('force-egazette', found)
 
+    def test_dependencies_are_installed_in_the_run_and_in_every_module_build_before_the_tests(self):
+        """With a dependencies file set, the run build installs after its checkout (and only when the run goes on), each module
+        build installs before its tests, and a failed install only warns. Without the setting there is no such step."""
+        probe = ("ns = {'__file__': 'master.cfg'}\n"
+                 "exec(compile(open('%s').read(), 'master.cfg', 'exec'), ns)\n"
+                 "import json\n"
+                 "out = {}\n"
+                 "for b in ns['BuildmasterConfig']['builders']:\n"
+                 "    names = [sf.kwargs['name'] for sf in b.factory.steps if 'name' in sf.kwargs]\n"
+                 "    step = [sf for sf in b.factory.steps if sf.kwargs.get('name') == 'install dependencies']\n"
+                 "    out[b.name] = [names, [[sf.kwargs.get('haltOnFailure'), sf.kwargs.get('flunkOnFailure'), 'doStepIf' in sf.kwargs] for sf in step]]\n"
+                 "print(json.dumps(out))\n") % os.path.join(self.master, 'master.cfg')
+
+        def steps(**overrides):
+            config = fixtures.repo_config(self.tmp.name, key = 'egazette', adapter = 'command', options = {'checks': 'a.b | true'},
+                                          workers = ['e1'], **overrides)
+            repos.save_snapshot(os.path.join(self.results, repos.SNAPSHOT_NAME), [config])
+            done = subprocess.run([sys.executable, '-c', probe], env = self.environment(), cwd = self.tmp.name,
+                                  stdout = subprocess.PIPE, stderr = subprocess.STDOUT)
+            self.assertEqual(done.returncode, 0, done.stdout.decode())
+            return __import__('json').loads(done.stdout.decode().strip().splitlines()[-1])
+
+        found = steps(requirements_files = ['requirements.txt', 'deploy/dev.txt'])
+        run, shard = found['egazette-run'], found['egazette-shard']
+        self.assertEqual(run[0].index('install dependencies'), run[0].index('checkout') + 1)
+        self.assertEqual(run[0].index('plan'), run[0].index('install dependencies') + 1)
+        self.assertEqual(run[1], [[False, False, True]])                       # does not stop the run, and only when the run goes on
+        self.assertEqual(shard[0][:2], ['checkout', 'install dependencies'])
+        self.assertLess(shard[0].index('install dependencies'), shard[0].index('module'))
+        self.assertEqual(shard[1], [[False, False, True]])
+        none = steps()
+        self.assertNotIn('install dependencies', none['egazette-run'][0] + none['egazette-shard'][0])
+
     def test_a_builds_checkout_is_released_whatever_happened(self):
         """A run stopped while `git fetch origin` was still going never got to say what it would do (`sync_action`), and
         its checkout and folder were then left behind. The steps that remove them must not wait for that."""

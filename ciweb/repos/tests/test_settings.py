@@ -77,6 +77,24 @@ class CreateTest(SettingsTestBase):
         self.assertEqual([(b.name, b.scheduled, b.position) for b in repo.branches.all()], [('master', True, 0), ('dev', False, 1)])
         self.assertEqual(repo.worker_list(), ['egazette-w1', 'egazette-w2', 'egazette-w3'])
 
+    def test_the_dependencies_files_are_saved_and_reach_the_snapshot(self):
+        self.assertRedirects(self.create(requirements_files = ' requirements.txt \n\ndeploy/dev.txt, extra.txt\nrequirements.txt'),
+                             '/settings/repos', fetch_redirect_response = False)
+        self.assertEqual(RepoProfile.objects.get(key = 'egazette').requirements_files, 'requirements.txt\ndeploy/dev.txt\nextra.txt')
+        self.assertEqual(self.snapshot_repos()['egazette'].requirements_files, ['requirements.txt', 'deploy/dev.txt', 'extra.txt'])
+        self.assertContains(self.admin.get('/settings/repos/egazette'), 'Dependencies files')
+
+    def test_a_dependencies_file_outside_the_repository_is_refused(self):
+        for bad in ('/srv/deps.txt', '~/deps.txt', '$HOME/deps.txt', '../deps.txt'):
+            reply = self.create(requirements_files = 'requirements.txt\n' + bad)
+            self.assertEqual(reply.status_code, 200, bad)
+            self.assertContains(reply, 'inside the repository')
+            self.assertFalse(RepoProfile.objects.filter(key = 'egazette').exists(), bad)
+
+    def test_a_repo_without_a_dependencies_file_installs_nothing(self):
+        self.create()
+        self.assertEqual(self.snapshot_repos()['egazette'].requirements_files, [])
+
     def test_saving_writes_the_snapshot_the_master_reads(self):
         self.create()
         config = self.snapshot_repos()['egazette']

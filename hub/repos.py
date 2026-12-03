@@ -74,6 +74,7 @@ class RepoConfig:
     options:       dict = field(default_factory = dict)      # settings of the adapter, see hub/adapters
     checkout_name: str = ''                                  # folder name of a checkout; default: the name of repo_dir
     python:        str = 'python3'                           # interpreter of this repo's own environment
+    requirements_files: list = field(default_factory = list)  # paths inside the repository of the files for `pip install -r`; empty = install nothing
     env:           dict = field(default_factory = dict)      # environment variables the tests run with
     branches:      list = field(default_factory = list)      # [BranchConfig]
     schedule:      bool = True
@@ -90,8 +91,13 @@ class RepoConfig:
         self.adapter       = ADAPTER_ALIASES.get(self.adapter, self.adapter)
         self.repo_dir      = expand_path(self.repo_dir)
         self.python        = expand_command(self.python)
+        self.requirements_files = parse_requirements(self.requirements_files)
         self.checkout_name = self.checkout_name or os.path.basename(self.repo_dir)
         self.branches      = [b if isinstance(b, BranchConfig) else BranchConfig(**b) for b in self.branches]
+
+    def requirements_paths(self, tree):
+        """The dependencies files inside the checkout `tree` (so each run installs what its own commit asks for), in the order given."""
+        return [os.path.join(tree, os.path.normpath(name)) for name in self.requirements_files]
 
     @property
     def branch_names(self):
@@ -157,6 +163,29 @@ class RepoConfig:
         return cls(**known)
 
 
+def parse_requirements(value):
+    """Dependencies files as a list of names. The form gives text with one name on each line (commas work too); a list is cleaned the
+    same way. Blank lines and lines starting with # are skipped and a name given twice counts once."""
+    if isinstance(value, str):
+        value = re.split(r'[\n,]', value)
+    found = []
+    for name in value or []:
+        name = str(name).strip()
+        if name and not name.startswith('#') and name not in found:
+            found.append(name)
+    return found
+
+
+def requirements_problem(value):
+    """Why one dependencies file name is not usable, or None. It is a path inside the repository: `requirements.txt`, `deploy/dev.txt`."""
+    value = (value or '').strip()
+    if not value:
+        return None
+    if os.path.isabs(value) or value.startswith(('~', '$')) or '..' in os.path.normpath(value).split(os.sep):
+        return '%s is not inside the repository. Give the path of each file inside the repository, such as requirements.txt or deploy/requirements.txt (not a folder of this machine).' % value
+    return None
+
+
 def validate_cron(value, low, high):
     """A cron field such as `*`, `21`, `0,30`, `*/15` or `9-17`; returns an error text or None."""
     value = str(value).strip()
@@ -196,6 +225,10 @@ def validate(config, taken_workers = ()):
             error = value != '' and validate_cron(value, low, high)
             if error:
                 problems.append(('branches', 'Branch %s, %s of its nightly run: %s.' % (branch.name, label, error)))
+    for name in config.requirements_files:
+        error = requirements_problem(name)
+        if error:
+            problems.append(('requirements_files', error))
     if not config.workers:
         problems.append(('workers', 'At least one worker is required.'))
     for name in config.workers:

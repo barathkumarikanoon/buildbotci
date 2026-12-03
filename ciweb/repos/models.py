@@ -29,6 +29,10 @@ class RepoProfile(models.Model):
                                      help_text = 'Folder name of a test checkout. Leave empty to use the name of the clone folder. indianlaw code needs it to be indianlaw.')
     python        = models.CharField(max_length = 300, default = 'python3', verbose_name = 'Python',
                                      help_text = 'The interpreter of this repository\'s own environment, for example $HOME/.egazette/bin/python.')
+    requirements_files = models.TextField(blank = True, verbose_name = 'Dependencies files',
+                                     help_text = 'Optional. The paths of pip requirements files inside the repository, one on each line, for example requirements.txt and deploy/requirements.txt. '
+                                                 'At the start of every run (and on every worker before its tests) pip install -r is run on them, from the checkout being tested, with the Python of this repository. '
+                                                 'Empty: nothing is installed.')
     env_text      = models.TextField(blank = True, verbose_name = 'Environment variables',
                                      help_text = 'One NAME=value per line, given to the tests. Visible to administrators and stored in the system\'s settings file: do not put production secrets here.')
 
@@ -89,7 +93,7 @@ class RepoProfile(models.Model):
         return hub_repos.RepoConfig(
             key = self.key, name = self.name, description = self.description, enabled = self.enabled,
             adapter = self.adapter, options = dict(self.options or {}), repo_dir = self.repo_dir,
-            checkout_name = self.checkout_name, python = self.python, env = env,
+            checkout_name = self.checkout_name, python = self.python, requirements_files = hub_repos.parse_requirements(self.requirements_files), env = env,
             branches = [hub_repos.BranchConfig(b.name, b.scheduled, b.cron_hour.strip(), b.cron_minute.strip()) for b in branches],
             schedule = self.schedule, cron_hour = self.cron_hour, cron_minute = self.cron_minute,
             workers = self.worker_list(), max_runs = self.max_runs, max_shards = self.max_shards,
