@@ -62,7 +62,7 @@
     {% for field in form %}{% if field.name == 'repo_dir' %}<div class="field-big">{% include 'repos/_field.html' %}</div>{% endif %}{% endfor %}
     <ul class="probe" id="probe" aria-live="polite" hidden></ul>
     <div class="form-grid">
-      {% for field in form %}{% if field.name == 'python' or field.name == 'name' or field.name == 'key' %}{% include 'repos/_field.html' %}{% endif %}{% endfor %}
+      {% for field in form %}{% if field.name == 'python' or field.name == 'requirements_files' or field.name == 'name' or field.name == 'key' %}{% include 'repos/_field.html' %}{% endif %}{% endfor %}
     </div>
     <p class="probe-line" id="python-check" aria-live="polite" hidden></p>
     <details class="advanced"{% if form.errors.description or form.errors.checkout_name or form.errors.env_text %} open{% endif %}>

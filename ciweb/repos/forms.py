@@ -17,10 +17,11 @@ class RepoProfileForm(forms.ModelForm):
 
     class Meta:
         model  = RepoProfile
-        fields = ['key', 'name', 'description', 'enabled', 'adapter', 'repo_dir', 'checkout_name', 'python', 'env_text',
+        fields = ['key', 'name', 'description', 'enabled', 'adapter', 'repo_dir', 'checkout_name', 'python', 'requirements_files', 'env_text',
                   'schedule', 'cron_hour', 'cron_minute', 'worker_count', 'worker_names',
                   'max_runs', 'max_shards', 'max_parallel', 'step_timeout', 'step_max_time']
-        widgets = {'env_text': forms.Textarea(attrs = {'rows': 4, 'spellcheck': 'false', 'placeholder': 'DATADIR=/data/indianlaw'}),
+        widgets = {'requirements_files': forms.Textarea(attrs = {'rows': 2, 'spellcheck': 'false', 'placeholder': 'requirements.txt'}),
+                   'env_text': forms.Textarea(attrs = {'rows': 4, 'spellcheck': 'false', 'placeholder': 'DATADIR=/data/indianlaw'}),
                    'key': forms.TextInput(attrs = {'autocomplete': 'off'})}
         # Two switches decide whether a branch is tested by itself (this one for the repository, Every night for the branch), so
         # they must not both be called "Test automatically". The words here are what the page shows.
@@ -65,6 +66,14 @@ class RepoProfileForm(forms.ModelForm):
         if not 1 <= count <= 40:
             raise forms.ValidationError('Use between 1 and 40 workers.')
         return count
+
+    def clean_requirements_files(self):
+        names = hub_repos.parse_requirements(self.cleaned_data['requirements_files'])
+        for name in names:
+            error = hub_repos.requirements_problem(name)
+            if error:
+                raise forms.ValidationError(error)
+        return '\n'.join(names)
 
     def clean_env_text(self):
         text = self.cleaned_data['env_text']
@@ -163,7 +172,7 @@ BranchFormSet = inlineformset_factory(RepoProfile, Branch, form = BranchForm, fo
 
 
 STEPS = {'code': '1 Code', 'tests': '2 Tests', 'branches': '3 Branches', 'workers': '4 Workers'}
-CODE_FIELDS = {'key', 'name', 'description', 'enabled', 'repo_dir', 'checkout_name', 'python', 'env_text'}
+CODE_FIELDS = {'key', 'name', 'description', 'enabled', 'repo_dir', 'checkout_name', 'python', 'requirements_files', 'env_text'}
 BRANCH_FIELDS = {'schedule', 'cron_hour', 'cron_minute'}
 WORKER_FIELDS = {'worker_count', 'worker_names', 'max_runs', 'max_shards', 'max_parallel', 'step_timeout', 'step_max_time'}
 

@@ -19,11 +19,6 @@ def git(path, *args):
     return done.returncode, done.stdout.decode('utf8', 'replace').strip()
 
 
-def mask(url):
-    """The address of origin without a password or token in it."""
-    return re.sub(r'://[^/@\s]+@', '://', url)
-
-
 def slug(text):
     """A key the profile accepts: a letter, then letters, digits and hyphens (hub/repos.py: KEY_RE), at most 32 characters."""
     text = re.sub(r'[^a-z0-9]+', '-', text.lower()).strip('-')
@@ -83,7 +78,7 @@ def check_python(text):
 
 
 def probe(repo_dir, python = ''):
-    answer = {'folder': {'ok': False, 'text': ''}, 'git': {'ok': None, 'text': '', 'origin': ''}, 'branches': [], 'default_branch': '',
+    answer = {'folder': {'ok': False, 'text': ''}, 'git': {'ok': None, 'text': ''}, 'branches': [], 'default_branch': '',
               'suggest': {}, 'python': check_python(python)}
     path = hub_repos.expand_path(repo_dir or '')
     if not path:
@@ -96,13 +91,13 @@ def probe(repo_dir, python = ''):
     try:
         code, top = git(path, 'rev-parse', '--show-toplevel')
         if code != 0:
-            answer['git'] = {'ok': False, 'text': 'This folder is not a git repository.', 'origin': ''}
+            answer['git'] = {'ok': False, 'text': 'This folder is not a git repository.'}
             return answer
         _, url = git(path, 'remote', 'get-url', 'origin')
         if not url:
-            answer['git'] = {'ok': False, 'text': 'The clone has no remote called origin; the CI fetches from it.', 'origin': ''}
+            answer['git'] = {'ok': False, 'text': 'The clone has no remote called origin; the CI fetches from it.'}
         else:
-            answer['git'] = {'ok': True, 'text': 'Git repository with origin %s' % mask(url), 'origin': mask(url)}
+            answer['git'] = {'ok': True, 'text': 'Git repository with a remote called origin.'}
         if os.path.realpath(top) != os.path.realpath(path):
             answer['git']['text'] += '. Note: the repository starts in %s, not here.' % top
         _, listing = git(path, 'for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin')
@@ -112,7 +107,7 @@ def probe(repo_dir, python = ''):
         default = head[len('origin/'):] if head.startswith('origin/') else ''
         answer['default_branch'] = default if default in names else next((n for n in ('main', 'master') if n in names), names[0] if names else '')
     except (OSError, subprocess.TimeoutExpired):
-        answer['git'] = {'ok': False, 'text': 'git could not be run on this folder.', 'origin': ''}
+        answer['git'] = {'ok': False, 'text': 'git could not be run on this folder.'}
         return answer
     key = slug(os.path.basename(path.rstrip('/')))
     kind, why = detect_suite(path)

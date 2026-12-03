@@ -116,6 +116,14 @@ def build_repo(repo, g):
     def has_run(step):
         return bool(step.getProperty('plan_run_id') or step.getProperty('run_id'))
 
+    def install_step(tree, condition = True):
+        # "Try to": a failed install is a warning, not the end of the run: the environment may already have what the tests need,
+        # and if it does not, the tests themselves fail with the reason. Pip runs one at a time per environment (see hub/commands/install.py).
+        return ShellCommand(
+            name = 'install dependencies', workdir = '.',
+            command = runner('install', tree = tree),
+            env = env, usePTY = False, timeout = 1800, doStepIf = condition, haltOnFailure = False, flunkOnFailure = False, warnOnFailure = True)
+
     # ---- the build of a run: fetch, check out, plan, trigger the module builds, merge ------------------------
     run_factory = util.BuildFactory()
     run_factory.addStep(ShellCommand(
@@ -130,6 +138,8 @@ def build_repo(repo, g):
         name = 'checkout', workdir = '.',
         command = runner('checkout', '--dest', run_tree, '--revision', REVISION),
         env = env, usePTY = False, doStepIf = wanted, haltOnFailure = True))
+    if repo.requirements_files:
+        run_factory.addStep(install_step(run_tree, wanted))
     run_factory.addStep(SetPropertyFromCommand(
         name = 'plan', workdir = RUN_DIR,
         command = runner(
@@ -171,6 +181,8 @@ def build_repo(repo, g):
         name = 'checkout', workdir = '.',
         command = runner('checkout', '--dest', checkout, '--revision', REVISION),
         env = env, usePTY = False, haltOnFailure = True))
+    if repo.requirements_files:
+        shard_factory.addStep(install_step(checkout))
     if adapter.has_prepare(repo.options):
         shard_factory.addStep(ShellCommand(
             name = 'prepare', workdir = '.',

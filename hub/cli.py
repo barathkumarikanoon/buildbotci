@@ -5,7 +5,7 @@ import argparse
 import os
 import sys
 
-from hub.commands import catalog, ops, runs, vcs
+from hub.commands import catalog, install, ops, runs, vcs
 
 
 def get_parser():
@@ -75,6 +75,9 @@ def get_parser():
     release = sub.add_parser('release', help = 'remove a throwaway checkout')
     release.add_argument('--dest', required = True)
     release.set_defaults(func = vcs.cmd_release)
+
+    installing = sub.add_parser('install', help = 'pip install -r the dependencies file of the repo profile, in its Python environment')
+    installing.set_defaults(func = install.cmd_install)
 
     prepare = sub.add_parser('prepare', help = 'the suite-specific step after a checkout')
     prepare.set_defaults(func = ops.cmd_prepare)

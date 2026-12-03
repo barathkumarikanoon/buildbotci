@@ -35,10 +35,11 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(found['branches'], ['2026', 'main', 'release/1.0'])
         self.assertEqual(found['default_branch'], 'main')
 
-    def test_a_password_in_the_address_is_never_shown(self):
+    def test_the_address_of_origin_is_never_shown(self):
         found = probe.probe(self.path)
-        self.assertNotIn('s3cret', str(found))
-        self.assertIn('example.com/org/indianlaw.git', found['git']['origin'])
+        for part in ('s3cret', 'example.com', 'indianlaw.git'):
+            self.assertNotIn(part, str(found))
+        self.assertEqual(found['git']['text'], 'Git repository with a remote called origin.')
 
     def test_it_suggests_the_rest_from_the_folder(self):
         suggest = probe.probe(self.path)['suggest']
